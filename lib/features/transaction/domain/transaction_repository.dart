@@ -1,0 +1,9 @@
+import '../data/models/transaction_model.dart';
+
+abstract class TransactionRepository {
+  Future<void> addTransaction(TransactionModel transaction);
+  Future<void> updateTransaction(TransactionModel transaction);
+  Future<void> deleteTransaction(String uuid);
+  Future<List<TransactionModel>> getAllTransactions();
+  Future<TransactionModel?> getByUuid(String uuid);
+}
