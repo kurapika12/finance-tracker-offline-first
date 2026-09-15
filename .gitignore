@@ -33,6 +33,11 @@ migrate_working_dir/
 /build/
 /coverage/
 
+# Android release signing — JANGAN commit key & password ke git
+/android/key.properties
+/android/app/*.jks
+/android/app/*.keystore
+
 # Symbolication related
 app.*.symbols
 

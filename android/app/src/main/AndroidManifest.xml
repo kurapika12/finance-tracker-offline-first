@@ -1,6 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Dibutuhkan sync ke Google Sheets (Apps Script) di semua build,
+         termasuk release. Melengkapi ACCESS_NETWORK_STATE dari plugin
+         connectivity_plus. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
-        android:label="finance_tracker"
+        android:label="DuitKu"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

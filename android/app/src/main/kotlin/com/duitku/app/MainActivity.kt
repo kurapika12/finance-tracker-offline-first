@@ -1,4 +1,4 @@
-package com.example.finance_tracker
+package com.duitku.app
 
 import io.flutter.embedding.android.FlutterActivity
 

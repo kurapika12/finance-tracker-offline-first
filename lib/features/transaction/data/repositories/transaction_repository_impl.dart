@@ -23,6 +23,21 @@ class TransactionRepositoryImpl implements TransactionRepository {
   }
 
   @override
+  Future<void> updateSyncStatus(String uuid, SyncStatus status) async {
+    await isar.writeTxn(() async {
+      final target = await isar.transactionModels
+          .filter()
+          .uuidEqualTo(uuid)
+          .findFirst();
+      if (target != null) {
+        target.syncStatus = status;
+        // Sengaja tidak menyentuh updatedAt agar timestamp data tidak rusak.
+        await isar.transactionModels.put(target);
+      }
+    });
+  }
+
+  @override
   Future<void> deleteTransaction(String uuid) async {
     await isar.writeTxn(() async {
       final target = await isar.transactionModels
@@ -38,6 +53,17 @@ class TransactionRepositoryImpl implements TransactionRepository {
   @override
   Future<List<TransactionModel>> getAllTransactions() {
     return isar.transactionModels.where().sortByDateDesc().findAll();
+  }
+
+  @override
+  Future<List<TransactionModel>> getPendingTransactions() {
+    return isar.transactionModels
+        .filter()
+        .syncStatusEqualTo(SyncStatus.pending)
+        .or()
+        .syncStatusEqualTo(SyncStatus.failed)
+        .sortByDateDesc()
+        .findAll();
   }
 
   @override

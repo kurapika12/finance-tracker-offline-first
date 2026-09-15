@@ -4,3 +4,7 @@ import 'connectivity_service.dart';
 final connectivityServiceProvider = Provider<ConnectivityService>((ref) {
   return ConnectivityService();
 });
+
+final isOnlineProvider = StreamProvider<bool>((ref) {
+  return ref.watch(connectivityServiceProvider).watchOnline();
+});
