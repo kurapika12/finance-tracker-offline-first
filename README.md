@@ -120,3 +120,27 @@ Ganti file placeholder di `assets/icon/app_icon.png` /
   `dev_dependencies` agar tidak ikut ke APK.
 - `android/gradle.properties` memakai `kotlin.incremental=false` sebagai
   workaround cache Kotlin korup (`Storage ... is already registered`).
+
+
+Kalau **Finance Tracker**, stack-nya:
+
+* **Flutter** — mobile app
+* **Dart** — bahasa pemrograman
+* **Riverpod** — state management
+* **Isar** — local database
+* **Google Apps Script** — backend/sync
+* **Google Sheets** — penyimpanan/backup cloud
+* **REST/HTTP** — komunikasi data dengan Apps Script
+* **UUID** — identifikasi transaksi & anti-duplicate sync
+* **Git/GitHub** — version control
+* **Android APK** — deployment/testing
+
+
+Beberapa **state management Flutter** yang umum:
+
+* **setState** — bawaan Flutter, untuk state sederhana.
+* **Provider** — sederhana dan cukup populer.
+* **Riverpod** — pengembangan dari konsep Provider, lebih modern dan fleksibel.
+* **Bloc / Cubit** — cocok untuk aplikasi yang lebih kompleks dan terstruktur.
+* **GetX** — state management sekaligus routing dan dependency injection.
+* **MobX** — reactive state management.
