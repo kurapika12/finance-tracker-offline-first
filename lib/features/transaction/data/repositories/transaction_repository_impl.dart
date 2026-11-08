@@ -70,4 +70,53 @@ class TransactionRepositoryImpl implements TransactionRepository {
   Future<TransactionModel?> getByUuid(String uuid) {
     return isar.transactionModels.filter().uuidEqualTo(uuid).findFirst();
   }
+
+  @override
+  Future<int> importTransactions(List<TransactionModel> remote) async {
+    if (remote.isEmpty) return 0;
+    var changed = 0;
+    await isar.writeTxn(() async {
+      for (final item in remote) {
+        final existing = await isar.transactionModels
+            .filter()
+            .uuidEqualTo(item.uuid)
+            .findFirst();
+
+        if (existing == null) {
+          item.isarId = Isar.autoIncrement;
+          item.syncStatus = SyncStatus.synced;
+          await isar.transactionModels.put(item);
+          changed++;
+          continue;
+        }
+
+        // Perubahan lokal yang belum terkirim selalu menang.
+        if (existing.syncStatus != SyncStatus.synced) continue;
+
+        // Deteksi edit manual di Sheet (updatedAt bisa tidak ikut berubah),
+        // sekaligus tetap menerima perubahan versi yang lebih baru.
+        final contentChanged = existing.type != item.type ||
+            existing.amount != item.amount ||
+            existing.category != item.category ||
+            existing.note != item.note ||
+            existing.date != item.date;
+        if (!contentChanged && !item.updatedAt.isAfter(existing.updatedAt)) {
+          continue;
+        }
+
+        existing
+          ..type = item.type
+          ..amount = item.amount
+          ..category = item.category
+          ..note = item.note
+          ..date = item.date
+          ..createdAt = item.createdAt
+          ..updatedAt = item.updatedAt
+          ..syncStatus = SyncStatus.synced;
+        await isar.transactionModels.put(existing);
+        changed++;
+      }
+    });
+    return changed;
+  }
 }

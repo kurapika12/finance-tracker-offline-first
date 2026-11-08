@@ -8,4 +8,5 @@ abstract class TransactionRepository {
   Future<List<TransactionModel>> getAllTransactions();
   Future<List<TransactionModel>> getPendingTransactions();
   Future<TransactionModel?> getByUuid(String uuid);
+  Future<int> importTransactions(List<TransactionModel> remote);
 }

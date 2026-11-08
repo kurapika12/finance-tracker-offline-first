@@ -14,16 +14,19 @@ Google Sheets via Google Apps Script saat online.
   nominal dengan format ribuan Indonesia + quick amount,
   date-picker (bisa catat tanggal lampau), kategori berupa chip berikon
   (+ opsi "Lainnya" custom), catatan opsional, guard anti double-submit.
-- **Analisa** — ringkasan otomatis lokal (bukan AI eksternal): rasio tabungan
-  + status Sehat/Cukup/Perlu perhatian, statistik bulan ini, rata-rata harian,
-  pengeluaran terbesar, bar kategori teratas, tren vs bulan lalu,
-  dan kartu saran otomatis.
+- **Analisa** — ringkasan otomatis lokal (bukan AI eksternal): filter bulan
+  (default **Semua bulan**), rasio pengeluaran + status Sehat/Cukup/Perlu
+  perhatian, statistik pemasukan/pengeluaran sesuai periode, rata-rata
+  belanja, pengeluaran terbesar, bar kategori teratas, tren vs bulan
+  sebelumnya, dan kartu saran/insight yang lebih kontekstual.
 - **Profil** — nama panggilan persisten (SharedPreferences), jumlah transaksi,
   dan info "mencatat sejak".
-- **Sync andal** — satu pintu sync per UUID (in-flight set) sehingga tidak ada
-  POST ganda, auto-retry saat startup & koneksi pulih, `updatedAt` tidak
-  tertimpa oleh update status sync. Sisi server (Apps Script) memakai
-  `LockService` + upsert by UUID agar idempoten.
+- **Sync dua arah** — data lokal di-push ke Google Sheets dan data baru di
+  Sheet otomatis ditarik ke aplikasi saat online / saat tombol sync ditekan.
+  Satu pintu sync per UUID (in-flight set) mencegah POST ganda, auto-retry
+  saat startup & koneksi pulih, `updatedAt` tidak tertimpa oleh update status
+  sync. Sisi server (Apps Script) memakai `LockService` + upsert by UUID
+  agar idempoten.
 - **Branding** — nama "DuitKu" (`com.duitku.app`), app icon + native splash
   custom (`assets/icon/app_icon.png`, `assets/splash/splash_logo.png`),
   tema Material 3 seed teal.
@@ -50,9 +53,9 @@ lib/
   `StateProvider`, `AsyncNotifierProvider`).
 - Database lokal: **Isar** (`TransactionModel`, UUID sebagai key logis,
   `isarId` auto-increment internal, status `pending/synced/failed`).
-- Sync: `POST` JSON ke Apps Script Web App
-  (`lib/features/transaction/data/services/sync_service_provider.dart`).
-  Timeout 15 dtk, sukses jika HTTP 200/302.
+- Sync: `POST` JSON ke Apps Script Web App untuk upsert/delete dan `GET
+  ?action=pull` untuk menarik data dari Sheet. Timeout 15 dtk, sukses jika
+  HTTP 200/302.
 
 ## Prasyarat
 
@@ -77,13 +80,33 @@ flutter analyze
 
 ## Konfigurasi sync (Google Sheets)
 
-1. Buat Sheet dengan tab `Sheet1` dan Apps Script `doPost` yang upsert by
-   UUID (pakai `LockService`, lihat riwayat pengembangan).
-2. Deploy sebagai Web App → salin URL `/exec`.
-3. Tempel ke `kGoogleAppsScriptUrl` di
+1. Buka Spreadsheet target, lalu **Extensions > Apps Script**.
+2. Ganti isi `Code.gs` dengan file [`apps_script/Code.gs`](apps_script/Code.gs)
+   dari repo ini.
+3. Deploy sebagai Web App → **Deploy > New deployment > Web app**.
+   - Execute as: **Me**
+   - Who has access: **Anyone**
+4. Salin URL `/exec` ke `kGoogleAppsScriptUrl` di
    `lib/features/transaction/data/services/sync_service_provider.dart`.
-4. **Deploy ulang → New version** setiap mengubah kode Apps Script,
+5. **Deploy ulang → New version** setiap mengubah kode Apps Script,
    kalau tidak URL lama yang tetap jalan.
+
+Script mendukung dua arah:
+
+- `POST` tanpa action / `upsert` → tambah/update baris berdasarkan UUID.
+- `POST` `{"action":"delete","uuid":"..."}` → hapus baris.
+- `GET ?action=pull` (atau `POST` action `pull`) → kirim semua baris ke app.
+
+Data manual di Sheet tidak perlu diinput ulang. Script membaca header
+dengan nama Indonesia/Inggris (`Tanggal`/`Date`, `Tipe`/`Type`,
+`Jumlah`/`Nominal`/`Amount`, `Kategori`/`Category`, `Catatan`/`Note`,
+termasuk kolom terpisah `Pemasukan` & `Pengeluaran`), lalu otomatis
+menambahkan kolom `uuid` dan mengisinya untuk baris lama. Saat aplikasi
+dibuka atau tombol sync ditekan, data baru di Sheet akan ikut masuk ke
+database lokal.
+
+Nama tab default adalah `Sheet1`. Jika tab Spreadsheet-mu berbeda, ubah
+`SHEET_NAME` di bagian atas `Code.gs`.
 
 ## Build release Android
 
@@ -134,13 +157,3 @@ Kalau **Finance Tracker**, stack-nya:
 * **UUID** — identifikasi transaksi & anti-duplicate sync
 * **Git/GitHub** — version control
 * **Android APK** — deployment/testing
-
-
-Beberapa **state management Flutter** yang umum:
-
-* **setState** — bawaan Flutter, untuk state sederhana.
-* **Provider** — sederhana dan cukup populer.
-* **Riverpod** — pengembangan dari konsep Provider, lebih modern dan fleksibel.
-* **Bloc / Cubit** — cocok untuk aplikasi yang lebih kompleks dan terstruktur.
-* **GetX** — state management sekaligus routing dan dependency injection.
-* **MobX** — reactive state management.

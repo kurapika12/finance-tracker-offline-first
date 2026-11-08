@@ -4,6 +4,7 @@ import '../../data/models/transaction_model.dart';
 import '../../data/repositories/transaction_repository_provider.dart';
 import '../../data/services/sync_service_provider.dart';
 import '../../../../core/network/connectivity_provider.dart';
+import 'sync_status_provider.dart';
 
 class TransactionListNotifier extends AsyncNotifier<List<TransactionModel>> {
   /// UUID yang sedang dalam proses sync. Mencegah dua POST bersamaan
@@ -12,16 +13,24 @@ class TransactionListNotifier extends AsyncNotifier<List<TransactionModel>> {
   bool _retryRunning = false;
   bool _retryScheduled = false;
 
+  /// Cooldown pull global agar invalidateSelf tidak memicu tarik data berulang.
+  static bool _pullScheduled = false;
+  static bool _pullRunning = false;
+  static DateTime? _lastPullAt;
+
   @override
   Future<List<TransactionModel>> build() async {
     final repo = await ref.watch(transactionRepositoryProvider.future);
     ref.listen(isOnlineProvider, (previous, next) {
       if (next.valueOrNull == true) {
         _scheduleRetry();
+        _schedulePull(force: true);
       }
     });
     // Retry sisa pending saat pertama dibuka, jalan di background.
     _scheduleRetry();
+    // Tarik data baru dari Spreadsheet sekali saat aplikasi dibuka.
+    _schedulePull();
     return repo.getAllTransactions();
   }
 
@@ -36,6 +45,36 @@ class TransactionListNotifier extends AsyncNotifier<List<TransactionModel>> {
         await retryPending();
       }),
     );
+  }
+
+  /// Jadwalkan pull sekali saja dengan cooldown singkat.
+  void _schedulePull({bool force = false}) {
+    if (_pullScheduled) return;
+    _pullScheduled = true;
+    unawaited(
+      Future(() async {
+        await Future<void>.delayed(Duration.zero);
+        _pullScheduled = false;
+        await _autoPull(force: force);
+      }),
+    );
+  }
+
+  Future<void> _autoPull({bool force = false}) async {
+    if (_pullRunning) return;
+    final now = DateTime.now();
+    if (!force &&
+        _lastPullAt != null &&
+        now.difference(_lastPullAt!) < const Duration(minutes: 1)) {
+      return;
+    }
+    _pullRunning = true;
+    _lastPullAt = now;
+    try {
+      await pullFromSheet();
+    } finally {
+      _pullRunning = false;
+    }
   }
 
   /// Satu-satunya pintu sync per uuid. Mengembalikan true jika status berubah.
@@ -68,6 +107,56 @@ class TransactionListNotifier extends AsyncNotifier<List<TransactionModel>> {
   Future<void> _trySync(TransactionModel transaction) async {
     final changed = await _syncOne(transaction.uuid);
     if (changed) ref.invalidateSelf();
+  }
+
+  /// Tarik transaksi dari Spreadsheet lalu gabungkan ke database lokal.
+  /// Mengembalikan jumlah data baru/perubahan yang masuk.
+  /// `null` berarti pull gagal (offline/server error).
+  Future<int?> pullFromSheet() async {
+    final service = ref.read(syncServiceProvider);
+    if (!service.isConfigured) return null;
+
+    final isOnline = await ref.read(connectivityServiceProvider).isOnline();
+    if (!isOnline) return null;
+
+    final remote = await service.fetchTransactions();
+    if (remote == null) return null;
+
+    var changed = 0;
+    if (remote.isNotEmpty) {
+      final repo = await ref.read(transactionRepositoryProvider.future);
+      changed = await repo.importTransactions(remote);
+    }
+    await ref.read(syncStatusProvider.notifier).markSynced();
+    if (changed > 0) ref.invalidateSelf();
+    return changed;
+  }
+
+  /// Sinkron dua arah: kirim yang pending dulu, lalu tarik dari Spreadsheet.
+  /// `null` berarti sync tidak bisa dijalankan (URL belum diisi / offline).
+  Future<int?> syncWithSheet() async {
+    final service = ref.read(syncServiceProvider);
+    if (!service.isConfigured) return null;
+
+    final isOnline = await ref.read(connectivityServiceProvider).isOnline();
+    if (!isOnline) return null;
+
+    if (_pullRunning) return 0;
+    _pullRunning = true;
+    _lastPullAt = DateTime.now();
+    final status = ref.read(syncStatusProvider.notifier);
+    try {
+      await status.startSync();
+      await retryPending();
+      final result = await pullFromSheet();
+      await status.finishSync(success: result != null);
+      return result;
+    } catch (_) {
+      await status.finishSync(success: false);
+      return null;
+    } finally {
+      _pullRunning = false;
+    }
   }
 
   Future<void> add(TransactionModel transaction) async {

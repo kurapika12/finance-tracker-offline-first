@@ -25,18 +25,18 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   Future<void> _save() async {
     final name = _nameController.text.trim();
     if (name.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Isi namamu dulu ya')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Isi namamu dulu ya')));
       return;
     }
     setState(() => _saving = true);
     try {
       await ref.read(userNameProvider.notifier).setName(name);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Halo $name! Nama tersimpan.')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Halo $name! Nama tersimpan.')));
         FocusScope.of(context).unfocus();
       }
     } catch (e) {
@@ -64,15 +64,15 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       _nameController.text = name;
       _loaded = true;
     }
-    final initial =
-        name.isNotEmpty ? name.trim()[0].toUpperCase() : '?';
+    final initial = name.isNotEmpty ? name.trim()[0].toUpperCase() : '?';
 
     final txCount = txAsync.valueOrNull?.length ?? 0;
-    final firstDate = txAsync.valueOrNull == null || txAsync.valueOrNull!.isEmpty
+    final firstDate =
+        txAsync.valueOrNull == null || txAsync.valueOrNull!.isEmpty
         ? null
         : txAsync.valueOrNull!
-            .map((e) => e.createdAt)
-            .reduce((a, b) => a.isBefore(b) ? a : b);
+              .map((e) => e.createdAt)
+              .reduce((a, b) => a.isBefore(b) ? a : b);
 
     return Scaffold(
       backgroundColor: theme.colorScheme.surfaceContainerLowest,
@@ -87,17 +87,14 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: [
-                  theme.colorScheme.primary,
-                  theme.colorScheme.tertiary,
-                ],
+                colors: [theme.colorScheme.primary, theme.colorScheme.tertiary],
               ),
             ),
             child: Row(
               children: [
                 CircleAvatar(
                   radius: 30,
-                  backgroundColor: Colors.white.withOpacity(0.25),
+                  backgroundColor: Colors.white.withValues(alpha: 0.25),
                   child: Text(
                     initial,
                     style: const TextStyle(
@@ -192,7 +189,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           const _InfoRow(
             icon: Icons.wallet_outlined,
             label: 'Aplikasi',
-            value: 'DuitKu v1.0.0',
+            value: 'DuitKu v1.3.0',
           ),
         ],
       ),
@@ -220,7 +217,7 @@ class _InfoRow extends StatelessWidget {
         color: theme.colorScheme.surface,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: theme.colorScheme.outlineVariant.withOpacity(0.4),
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
         ),
       ),
       child: Row(
@@ -228,10 +225,7 @@ class _InfoRow extends StatelessWidget {
           Icon(icon, size: 18, color: theme.colorScheme.primary),
           const SizedBox(width: 10),
           Expanded(child: Text(label)),
-          Text(
-            value,
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
+          Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
         ],
       ),
     );

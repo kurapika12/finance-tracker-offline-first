@@ -2,10 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/network/connectivity_provider.dart';
+import '../../../../core/preferences/balance_visibility_provider.dart';
+import '../../../../core/utils/app_toast.dart';
 import '../../../../core/utils/greeting.dart';
 import '../../../../core/utils/locale_provider.dart';
 import '../../../profile/presentation/providers/user_provider.dart';
 import '../../data/models/transaction_model.dart';
+import '../providers/sync_status_provider.dart';
 import '../providers/transaction_filter_provider.dart';
 import '../providers/transaction_list_provider.dart';
 import 'add_transaction_page.dart';
@@ -66,13 +69,14 @@ class TransactionHistoryPage extends ConsumerWidget {
     String message, {
     bool isError = false,
   }) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: isError ? Colors.red.shade600 : Colors.green.shade600,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 2),
-      ),
+    showAppToast(
+      context,
+      message,
+      icon: isError
+          ? Icons.error_outline_rounded
+          : Icons.check_circle_outline_rounded,
+      accent: isError ? Colors.red.shade400 : Colors.green.shade400,
+      duration: const Duration(milliseconds: 1300),
     );
   }
 
@@ -81,25 +85,20 @@ class TransactionHistoryPage extends ConsumerWidget {
     WidgetRef ref,
     TransactionModel deleted,
   ) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text('Transaksi berhasil dihapus'),
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 4),
-        action: SnackBarAction(
-          label: 'Urungkan',
-          onPressed: () {
-            ref.read(transactionListProvider.notifier).restore(deleted);
-          },
-        ),
-      ),
+    showAppToast(
+      context,
+      'Transaksi dihapus',
+      icon: Icons.delete_outline_rounded,
+      accent: Colors.red.shade300,
+      actionLabel: 'Urungkan',
+      onAction: () {
+        ref.read(transactionListProvider.notifier).restore(deleted);
+      },
+      duration: const Duration(seconds: 3),
     );
   }
 
-  Future<bool> _confirmDelete(
-    BuildContext context,
-    TransactionModel t,
-  ) async {
+  Future<bool> _confirmDelete(BuildContext context, TransactionModel t) async {
     final result = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -167,12 +166,33 @@ class TransactionHistoryPage extends ConsumerWidget {
     }
   }
 
+  Future<void> _handleSync(BuildContext context, WidgetRef ref) async {
+    final imported = await ref
+        .read(transactionListProvider.notifier)
+        .syncWithSheet();
+    if (!context.mounted) return;
+    if (imported == null) {
+      _showSnackBar(
+        context,
+        'Sync gagal. Periksa koneksi & URL Spreadsheet.',
+        isError: true,
+      );
+    } else if (imported == 0) {
+      _showSnackBar(context, 'Semua data sudah sinkron');
+    } else {
+      _showSnackBar(context, '$imported transaksi baru dari Spreadsheet');
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final transactionsAsync = ref.watch(transactionListProvider);
     final isOnlineAsync = ref.watch(isOnlineProvider);
     final nameAsync = ref.watch(userNameProvider);
     final selectedCategory = ref.watch(selectedCategoryFilterProvider);
+    final syncStatus = ref.watch(syncStatusProvider).valueOrNull;
+    final isSyncing = syncStatus?.isSyncing ?? false;
+    final lastSyncAt = syncStatus?.lastSyncAt;
     // Watch saja (tanpa await): memicu rebuild otomatis saat locale siap.
     final localeReady = ref.watch(localeReadyProvider).valueOrNull ?? false;
     final theme = Theme.of(context);
@@ -182,193 +202,191 @@ class TransactionHistoryPage extends ConsumerWidget {
 
     return Scaffold(
       backgroundColor: theme.colorScheme.surfaceContainerLowest,
-      body: CustomScrollView(
-        slivers: [
-          SliverToBoxAdapter(
-            child: _Header(
-              greeting: greeting,
-              userName: userName,
-              isOnline: isOnline,
-              localeReady: localeReady,
-              onProfileTap: onProfileTap,
-              onSyncTap: () async {
-                await ref
-                    .read(transactionListProvider.notifier)
-                    .retryPending();
-                if (context.mounted) {
-                  _showSnackBar(context, 'Sync ulang selesai');
-                }
-              },
+      body: RefreshIndicator(
+        onRefresh: () => _handleSync(context, ref),
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverToBoxAdapter(
+              child: _Header(
+                greeting: greeting,
+                userName: userName,
+                isOnline: isOnline,
+                localeReady: localeReady,
+                isSyncing: isSyncing,
+                lastSyncAt: lastSyncAt,
+                onProfileTap: onProfileTap,
+                onSyncTap: () => _handleSync(context, ref),
+              ),
             ),
-          ),
-          SliverToBoxAdapter(
-            child: transactionsAsync.when(
-              data: (transactions) {
-                final balance = _calculateBalance(transactions);
-                final income = _sumByType(transactions, TransactionType.income);
-                final expense = _sumByType(
-                  transactions,
-                  TransactionType.expense,
-                );
-                final pendingCount = transactions
-                    .where((t) => t.syncStatus != SyncStatus.synced)
-                    .length;
+            SliverToBoxAdapter(
+              child: transactionsAsync.when(
+                data: (transactions) {
+                  final pendingCount = transactions
+                      .where((t) => t.syncStatus != SyncStatus.synced)
+                      .length;
 
-                // Daftar kategori unik untuk chip filter.
-                final categories = transactions
-                    .map((t) => t.category)
-                    .toSet()
-                    .toList()
-                  ..sort(
-                    (a, b) =>
-                        a.toLowerCase().compareTo(b.toLowerCase()),
-                  );
+                  // Daftar kategori unik untuk chip filter.
+                  final categories =
+                      transactions.map((t) => t.category).toSet().toList()
+                        ..sort(
+                          (a, b) => a.toLowerCase().compareTo(b.toLowerCase()),
+                        );
 
-                final filtered = selectedCategory == null
-                    ? transactions
-                    : transactions
-                        .where(
-                          (t) =>
-                              t.category.toLowerCase() ==
-                              selectedCategory.toLowerCase(),
-                        )
-                        .toList();
+                  final filtered = selectedCategory == null
+                      ? transactions
+                      : transactions
+                            .where(
+                              (t) =>
+                                  t.category.toLowerCase() ==
+                                  selectedCategory.toLowerCase(),
+                            )
+                            .toList();
 
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _BalanceCard(
-                      balance: balance,
-                      income: income,
-                      expense: expense,
-                      currencyFormat: _currencyFormat,
-                    ),
-                    if (!isOnline) const _OfflineStrip(),
-                    if (pendingCount > 0)
-                      _PendingStrip(
-                        count: pendingCount,
-                        onTap: () => ref
-                            .read(transactionListProvider.notifier)
-                            .retryPending(),
+                  final balance = _calculateBalance(filtered);
+                  final income = _sumByType(filtered, TransactionType.income);
+                  final expense = _sumByType(filtered, TransactionType.expense);
+
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _BalanceCard(
+                        balance: balance,
+                        income: income,
+                        expense: expense,
+                        currencyFormat: _currencyFormat,
                       ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
-                      child: Row(
-                        children: [
-                          Text(
-                            selectedCategory == null
-                                ? 'Transaksi terakhir'
-                                : 'Hasil filter',
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const Spacer(),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.primaryContainer,
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Text(
-                              '${filtered.length}',
-                              style: TextStyle(
-                                fontSize: 12,
+                      if (!isOnline) const _OfflineStrip(),
+                      if (pendingCount > 0)
+                        _PendingStrip(
+                          count: pendingCount,
+                          onTap: () => ref
+                              .read(transactionListProvider.notifier)
+                              .retryPending(),
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+                        child: Row(
+                          children: [
+                            Text(
+                              selectedCategory == null
+                                  ? 'Transaksi terakhir'
+                                  : 'Hasil filter',
+                              style: theme.textTheme.titleMedium?.copyWith(
                                 fontWeight: FontWeight.bold,
-                                color: theme.colorScheme.onPrimaryContainer,
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (categories.isNotEmpty)
-                      _CategoryFilterBar(
-                        categories: categories,
-                        selected: selectedCategory,
-                        onSelected: (value) => ref
-                            .read(selectedCategoryFilterProvider.notifier)
-                            .state = value,
-                        iconFor: _categoryIcon,
-                      ),
-                    if (transactions.isEmpty)
-                      const _EmptyState()
-                    else if (filtered.isEmpty)
-                      _NoFilterResult(
-                        category: selectedCategory ?? '',
-                        onReset: () => ref
-                            .read(selectedCategoryFilterProvider.notifier)
-                            .state = null,
-                      )
-                    else
-                      ListView.separated(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
-                        itemCount: filtered.length,
-                        separatorBuilder: (_, __) =>
-                            const SizedBox(height: 8),
-                        itemBuilder: (context, index) {
-                          final t = filtered[index];
-                          final isIncome = t.type == TransactionType.income;
-                          return Dismissible(
-                            key: Key(t.uuid),
-                            direction: DismissDirection.endToStart,
-                            background: Container(
+                            const Spacer(),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
                               decoration: BoxDecoration(
-                                color: Colors.red.shade400,
-                                borderRadius: BorderRadius.circular(18),
+                                color: theme.colorScheme.primaryContainer,
+                                borderRadius: BorderRadius.circular(20),
                               ),
-                              alignment: Alignment.centerRight,
-                              padding: const EdgeInsets.only(right: 20),
-                              child: const Icon(
-                                Icons.delete_outline,
-                                color: Colors.white,
-                              ),
-                            ),
-                            confirmDismiss: (_) =>
-                                _confirmDelete(context, t),
-                            onDismissed: (_) {
-                              ref
-                                  .read(
-                                    transactionListProvider.notifier,
-                                  )
-                                  .delete(t.uuid);
-                              _showDeleteSnackBar(context, ref, t);
-                            },
-                            child: _TransactionTile(
-                              transaction: t,
-                              isIncome: isIncome,
-                              icon: _categoryIcon(t.category),
-                              syncIcon: _syncIcon(t.syncStatus),
-                              syncColor: _syncColor(t.syncStatus),
-                              currencyFormat: _currencyFormat,
-                              localeReady: localeReady,
-                              onTap: () => _openAddTransaction(
-                                context,
-                                existingTransaction: t,
+                              child: Text(
+                                '${filtered.length}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: theme.colorScheme.onPrimaryContainer,
+                                ),
                               ),
                             ),
-                          );
-                        },
+                          ],
+                        ),
                       ),
-                  ],
-                );
-              },
-              loading: () => const SizedBox(
-                height: 300,
-                child: Center(child: CircularProgressIndicator()),
-              ),
-              error: (e, _) => SizedBox(
-                height: 300,
-                child: Center(child: Text('Error: $e')),
+                      if (categories.isNotEmpty)
+                        _CategoryFilterBar(
+                          categories: categories,
+                          selected: selectedCategory,
+                          onSelected: (value) =>
+                              ref
+                                      .read(
+                                        selectedCategoryFilterProvider.notifier,
+                                      )
+                                      .state =
+                                  value,
+                          iconFor: _categoryIcon,
+                        ),
+                      if (transactions.isEmpty)
+                        const _EmptyState()
+                      else if (filtered.isEmpty)
+                        _NoFilterResult(
+                          category: selectedCategory ?? '',
+                          onReset: () =>
+                              ref
+                                      .read(
+                                        selectedCategoryFilterProvider.notifier,
+                                      )
+                                      .state =
+                                  null,
+                        )
+                      else
+                        ListView.separated(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
+                          itemCount: filtered.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 8),
+                          itemBuilder: (context, index) {
+                            final t = filtered[index];
+                            final isIncome = t.type == TransactionType.income;
+                            return Dismissible(
+                              key: Key(t.uuid),
+                              direction: DismissDirection.endToStart,
+                              background: Container(
+                                decoration: BoxDecoration(
+                                  color: Colors.red.shade400,
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                                alignment: Alignment.centerRight,
+                                padding: const EdgeInsets.only(right: 20),
+                                child: const Icon(
+                                  Icons.delete_outline,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              confirmDismiss: (_) => _confirmDelete(context, t),
+                              onDismissed: (_) {
+                                ref
+                                    .read(transactionListProvider.notifier)
+                                    .delete(t.uuid);
+                                _showDeleteSnackBar(context, ref, t);
+                              },
+                              child: _TransactionTile(
+                                transaction: t,
+                                isIncome: isIncome,
+                                icon: _categoryIcon(t.category),
+                                syncIcon: _syncIcon(t.syncStatus),
+                                syncColor: _syncColor(t.syncStatus),
+                                currencyFormat: _currencyFormat,
+                                localeReady: localeReady,
+                                onTap: () => _openAddTransaction(
+                                  context,
+                                  existingTransaction: t,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                    ],
+                  );
+                },
+                loading: () => const SizedBox(
+                  height: 300,
+                  child: Center(child: CircularProgressIndicator()),
+                ),
+                error: (e, _) => SizedBox(
+                  height: 300,
+                  child: Center(child: Text('Error: $e')),
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _openAddTransaction(context),
@@ -401,7 +419,7 @@ class _CategoryFilterBar extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 16),
         itemCount: categories.length + 1,
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (context, index) {
           if (index == 0) {
             final active = selected == null;
@@ -440,8 +458,7 @@ class _CategoryFilterBar extends StatelessWidget {
             ),
             selected: active,
             showCheckmark: false,
-            onSelected: (_) =>
-                onSelected(active ? null : category),
+            onSelected: (_) => onSelected(active ? null : category),
             selectedColor: theme.colorScheme.primary,
             labelStyle: TextStyle(
               color: active
@@ -500,6 +517,8 @@ class _Header extends StatelessWidget {
     required this.greeting,
     required this.userName,
     required this.isOnline,
+    required this.isSyncing,
+    required this.lastSyncAt,
     required this.onSyncTap,
     required this.localeReady,
     this.onProfileTap,
@@ -508,17 +527,29 @@ class _Header extends StatelessWidget {
   final String greeting;
   final String userName;
   final bool isOnline;
+  final bool isSyncing;
+  final DateTime? lastSyncAt;
   final VoidCallback onSyncTap;
   final bool localeReady;
   final VoidCallback? onProfileTap;
 
+  String _lastSyncLabel(DateTime? lastSyncAt) {
+    if (lastSyncAt == null) return 'Belum pernah sync';
+    final now = DateTime.now();
+    final sameDay =
+        lastSyncAt.year == now.year &&
+        lastSyncAt.month == now.month &&
+        lastSyncAt.day == now.day;
+    final pattern = sameDay ? 'HH:mm' : 'd MMM, HH:mm';
+    return 'Terakhir sync '
+        '${formatIdDate(lastSyncAt, pattern, ready: localeReady)}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final displayName =
-        userName.trim().isEmpty ? 'teman' : userName.trim();
-    final initial =
-        displayName.isEmpty ? '?' : displayName[0].toUpperCase();
+    final displayName = userName.trim().isEmpty ? 'teman' : userName.trim();
+    final initial = displayName.isEmpty ? '?' : displayName[0].toUpperCase();
 
     return Container(
       padding: EdgeInsets.fromLTRB(
@@ -531,14 +562,9 @@ class _Header extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            theme.colorScheme.primary,
-            theme.colorScheme.tertiary,
-          ],
+          colors: [theme.colorScheme.primary, theme.colorScheme.tertiary],
         ),
-        borderRadius: const BorderRadius.vertical(
-          bottom: Radius.circular(28),
-        ),
+        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(28)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -547,7 +573,7 @@ class _Header extends StatelessWidget {
             onTap: onProfileTap,
             child: CircleAvatar(
               radius: 22,
-              backgroundColor: Colors.white.withOpacity(0.25),
+              backgroundColor: Colors.white.withValues(alpha: 0.25),
               child: Text(
                 initial,
                 style: const TextStyle(
@@ -601,7 +627,7 @@ class _Header extends StatelessWidget {
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.25),
+                          color: Colors.white.withValues(alpha: 0.25),
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: const Row(
@@ -637,23 +663,39 @@ class _Header extends StatelessWidget {
                     height: 1.2,
                   ),
                 ),
+                const SizedBox(height: 2),
+                Text(
+                  _lastSyncLabel(lastSyncAt),
+                  style: const TextStyle(color: Colors.white70, fontSize: 11),
+                ),
               ],
             ),
           ),
           const SizedBox(width: 8),
           GestureDetector(
-            onTap: onSyncTap,
+            onTap: isSyncing ? null : onSyncTap,
             child: Container(
-              padding: const EdgeInsets.all(8),
+              width: 34,
+              height: 34,
+              alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.2),
+                color: Colors.white.withValues(alpha: 0.2),
                 shape: BoxShape.circle,
               ),
-              child: const Icon(
-                Icons.sync_rounded,
-                color: Colors.white,
-                size: 18,
-              ),
+              child: isSyncing
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                      ),
+                    )
+                  : const Icon(
+                      Icons.sync_rounded,
+                      color: Colors.white,
+                      size: 18,
+                    ),
             ),
           ),
         ],
@@ -662,7 +704,7 @@ class _Header extends StatelessWidget {
   }
 }
 
-class _BalanceCard extends StatelessWidget {
+class _BalanceCard extends ConsumerWidget {
   const _BalanceCard({
     required this.balance,
     required this.income,
@@ -676,8 +718,9 @@ class _BalanceCard extends StatelessWidget {
   final NumberFormat currencyFormat;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final isVisible = ref.watch(balanceVisibilityProvider).valueOrNull ?? true;
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
       padding: const EdgeInsets.all(20),
@@ -686,7 +729,7 @@ class _BalanceCard extends StatelessWidget {
         color: theme.colorScheme.surface,
         boxShadow: [
           BoxShadow(
-            color: theme.colorScheme.shadow.withOpacity(0.1),
+            color: theme.colorScheme.shadow.withValues(alpha: 0.1),
             blurRadius: 20,
             offset: const Offset(0, 8),
           ),
@@ -704,16 +747,26 @@ class _BalanceCard extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              Icon(
-                Icons.visibility_outlined,
-                size: 16,
-                color: theme.colorScheme.onSurfaceVariant,
+              IconButton(
+                onPressed: () =>
+                    ref.read(balanceVisibilityProvider.notifier).toggle(),
+                tooltip: isVisible ? 'Sembunyikan saldo' : 'Tampilkan saldo',
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                icon: Icon(
+                  isVisible
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                  size: 18,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
             ],
           ),
           const SizedBox(height: 6),
           Text(
-            'Rp${currencyFormat.format(balance)}',
+            isVisible ? 'Rp${currencyFormat.format(balance)}' : 'Rp ******',
             style: theme.textTheme.headlineMedium?.copyWith(
               fontWeight: FontWeight.bold,
               color: theme.colorScheme.onSurface,
@@ -723,8 +776,9 @@ class _BalanceCard extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest
-                  .withOpacity(0.5),
+              color: theme.colorScheme.surfaceContainerHighest.withValues(
+                alpha: 0.5,
+              ),
               borderRadius: BorderRadius.circular(18),
             ),
             child: Row(
@@ -736,13 +790,15 @@ class _BalanceCard extends StatelessWidget {
                     amount: income,
                     color: Colors.green.shade700,
                     currencyFormat: currencyFormat,
+                    isVisible: isVisible,
                   ),
                 ),
                 Container(
                   width: 1,
                   height: 40,
-                  color:
-                      theme.colorScheme.outlineVariant.withOpacity(0.5),
+                  color: theme.colorScheme.outlineVariant.withValues(
+                    alpha: 0.5,
+                  ),
                 ),
                 Expanded(
                   child: _FlowTile(
@@ -751,6 +807,7 @@ class _BalanceCard extends StatelessWidget {
                     amount: expense,
                     color: Colors.red.shade700,
                     currencyFormat: currencyFormat,
+                    isVisible: isVisible,
                   ),
                 ),
               ],
@@ -769,6 +826,7 @@ class _FlowTile extends StatelessWidget {
     required this.amount,
     required this.color,
     required this.currencyFormat,
+    required this.isVisible,
   });
 
   final IconData icon;
@@ -776,6 +834,7 @@ class _FlowTile extends StatelessWidget {
   final double amount;
   final Color color;
   final NumberFormat currencyFormat;
+  final bool isVisible;
 
   @override
   Widget build(BuildContext context) {
@@ -787,7 +846,7 @@ class _FlowTile extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: color.withOpacity(0.12),
+              color: color.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(12),
             ),
             child: Icon(icon, size: 16, color: color),
@@ -804,7 +863,9 @@ class _FlowTile extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  'Rp${currencyFormat.format(amount)}',
+                  isVisible
+                      ? 'Rp${currencyFormat.format(amount)}'
+                      : 'Rp ******',
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: FontWeight.bold,
                   ),
@@ -843,10 +904,7 @@ class _OfflineStrip extends StatelessWidget {
           Expanded(
             child: Text(
               'Offline — data tersimpan lokal dan akan di-sync otomatis.',
-              style: TextStyle(
-                color: Colors.orange.shade900,
-                fontSize: 12,
-              ),
+              style: TextStyle(color: Colors.orange.shade900, fontSize: 12),
             ),
           ),
         ],
@@ -886,10 +944,7 @@ class _PendingStrip extends StatelessWidget {
               Expanded(
                 child: Text(
                   '$count transaksi belum ter-sync. Tap untuk coba lagi.',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.orange.shade900,
-                  ),
+                  style: TextStyle(fontSize: 12, color: Colors.orange.shade900),
                 ),
               ),
             ],
@@ -938,7 +993,7 @@ class _TransactionTile extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
-              color: theme.colorScheme.outlineVariant.withOpacity(0.4),
+              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
             ),
           ),
           child: Row(
@@ -946,7 +1001,7 @@ class _TransactionTile extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.all(11),
                 decoration: BoxDecoration(
-                  color: amountColor.withOpacity(0.1),
+                  color: amountColor.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Icon(icon, color: amountColor, size: 22),
@@ -1024,7 +1079,7 @@ class _EmptyState extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(24),
             decoration: BoxDecoration(
-              color: theme.colorScheme.primaryContainer.withOpacity(0.5),
+              color: theme.colorScheme.primaryContainer.withValues(alpha: 0.5),
               shape: BoxShape.circle,
             ),
             child: Icon(

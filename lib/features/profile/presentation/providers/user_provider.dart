@@ -1,13 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import '../../../../core/preferences/shared_preferences_provider.dart';
 
 const _userNameKey = 'duitku_user_name';
-
-final sharedPreferencesProvider = FutureProvider<SharedPreferences>((
-  ref,
-) async {
-  return SharedPreferences.getInstance();
-});
 
 class UserNameNotifier extends AsyncNotifier<String> {
   @override

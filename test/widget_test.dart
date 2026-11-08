@@ -1,30 +1,63 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:finance_tracker/main.dart';
+import 'package:finance_tracker/features/insight/presentation/pages/insight_page.dart';
+import 'package:finance_tracker/features/transaction/data/models/transaction_model.dart';
+import 'package:finance_tracker/features/transaction/presentation/providers/transaction_list_provider.dart';
+
+class _FakeTransactionListNotifier extends TransactionListNotifier {
+  _FakeTransactionListNotifier(this.items);
+
+  final List<TransactionModel> items;
+
+  @override
+  Future<List<TransactionModel>> build() async => items;
+}
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('Analisa tampil dengan filter semua bulan sebagai default', (
+    tester,
+  ) async {
+    final now = DateTime.now();
+    final items = [
+      TransactionModel()
+        ..uuid = 'income-1'
+        ..type = TransactionType.income
+        ..amount = 1000000
+        ..category = 'Gaji'
+        ..date = DateTime(now.year, now.month, 5)
+        ..createdAt = DateTime(now.year, now.month, 5)
+        ..updatedAt = DateTime(now.year, now.month, 5),
+      TransactionModel()
+        ..uuid = 'expense-1'
+        ..type = TransactionType.expense
+        ..amount = 200000
+        ..category = 'Makanan'
+        ..date = DateTime(now.year, now.month, 6)
+        ..createdAt = DateTime(now.year, now.month, 6)
+        ..updatedAt = DateTime(now.year, now.month, 6),
+    ];
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          transactionListProvider.overrideWith(
+            () => _FakeTransactionListNotifier(items),
+          ),
+        ],
+        child: const MaterialApp(home: InsightPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+    expect(find.text('Semua bulan'), findsOneWidget);
+    expect(find.text('Rasio pengeluaran'), findsOneWidget);
+    expect(find.text('Pemasukan'), findsOneWidget);
+    expect(find.text('Pengeluaran'), findsOneWidget);
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    await tester.drag(find.byType(ListView).first, const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(find.text('Saran & insight'), findsOneWidget);
   });
 }

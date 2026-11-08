@@ -224,7 +224,7 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
                     child: Container(
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.2),
+                        color: Colors.white.withValues(alpha: 0.2),
                         shape: BoxShape.circle,
                       ),
                       child: const Icon(
@@ -358,7 +358,7 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
                               decoration: BoxDecoration(
                                 color: theme
                                     .colorScheme.surfaceContainerHighest
-                                    .withOpacity(0.5),
+                                    .withValues(alpha: 0.5),
                                 borderRadius: BorderRadius.circular(14),
                               ),
                               child: Row(
@@ -584,11 +584,11 @@ class _Card extends StatelessWidget {
         color: theme.colorScheme.surface,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: theme.colorScheme.outlineVariant.withOpacity(0.4),
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
         ),
         boxShadow: [
           BoxShadow(
-            color: theme.colorScheme.shadow.withOpacity(0.06),
+            color: theme.colorScheme.shadow.withValues(alpha: 0.06),
             blurRadius: 16,
             offset: const Offset(0, 6),
           ),
@@ -643,8 +643,8 @@ class _TypeCard extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 14),
         decoration: BoxDecoration(
           color: selected
-              ? color.withOpacity(0.12)
-              : theme.colorScheme.surfaceContainerHighest.withOpacity(0.4),
+              ? color.withValues(alpha: 0.12)
+              : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
             color: selected ? color : Colors.transparent,
@@ -656,7 +656,7 @@ class _TypeCard extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: color.withOpacity(0.15),
+                color: color.withValues(alpha: 0.15),
                 shape: BoxShape.circle,
               ),
               child: Icon(icon, size: 18, color: color),
@@ -695,8 +695,8 @@ class _QuickAmount extends StatelessWidget {
     return ActionChip(
       label: Text('+ $label'),
       onPressed: () => onPick(value),
-      backgroundColor: accent.withOpacity(0.08),
-      side: BorderSide(color: accent.withOpacity(0.25)),
+      backgroundColor: accent.withValues(alpha: 0.08),
+      side: BorderSide(color: accent.withValues(alpha: 0.25)),
       labelStyle: TextStyle(
         color: accent,
         fontWeight: FontWeight.bold,
