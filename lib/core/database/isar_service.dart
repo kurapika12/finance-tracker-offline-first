@@ -1,8 +1,19 @@
 import 'package:isar_community/isar.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:finance_tracker/features/transaction/data/models/transaction_model.dart';
+import 'package:finance_tracker/features/transfer/data/models/transfer_model.dart';
+import 'package:finance_tracker/features/wallet/data/models/wallet_model.dart';
+import 'package:finance_tracker/features/wallet/data/services/wallet_migration.dart';
 
 Future<Isar> openIsar() async {
   final dir = await getApplicationDocumentsDirectory();
-  return Isar.open([TransactionModelSchema], directory: dir.path);
+  final isar = await Isar.open([
+    TransactionModelSchema,
+    WalletModelSchema,
+    TransferModelSchema,
+  ], directory: dir.path);
+  // Isar menangani perubahan schema aditif secara otomatis. Migrasi data
+  // (menghubungkan transaksi lama ke dompet default) dijalankan setelahnya.
+  await WalletMigration.run(isar);
+  return isar;
 }

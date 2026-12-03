@@ -21,6 +21,16 @@ Google Sheets via Google Apps Script saat online.
   sebelumnya, dan kartu saran/insight yang lebih kontekstual.
 - **Profil** — nama panggilan persisten (SharedPreferences), jumlah transaksi,
   dan info "mencatat sejak".
+- **Multi-Wallet** — beberapa dompet (tunai, bank, e-wallet, tabungan, lain),
+  saldo awal terpisah dari pemasukan, arsip/aktifkan, penanda dompet default,
+  pilihan dompet di form transaksi, label dompet di riwayat, dan kartu saldo
+  per dompet. Data lama otomatis dimigrasi ke "Dompet Utama" saat aplikasi
+  pertama kali dibuka versi baru (lihat `docs/DECISIONS.md`).
+- **Transfer antar-dompet** — pindahkan uang dari satu dompet ke dompet lain
+  (dompet asal/tujuan, nominal, tanggal, catatan) dengan riwayat yang bisa
+  diedit/dihapus. Transfer bukan pemasukan/pengeluaran dan tidak mengubah
+  total saldo seluruh dompet. Akses dari tombol **Transfer** di kartu saldo
+  Dashboard dan halaman Dompet.
 - **Sync dua arah** — data lokal di-push ke Google Sheets dan data baru di
   Sheet otomatis ditarik ke aplikasi saat online / saat tombol sync ditekan.
   Satu pintu sync per UUID (in-flight set) mencegah POST ganda, auto-retry
@@ -45,16 +55,23 @@ lib/
   features/
     home/                        # bottom nav: Dashboard | Analisa | Profil
     transaction/                 # data (Isar, repo, sync) + domain + UI
+    wallet/                      # Multi-Wallet: model, migrasi, saldo, UI
+    transfer/                    # Transfer antar-dompet: model, validasi, UI
     insight/                     # halaman Analisa (ringkasan lokal)
     profile/                     # nama user persisten + halaman Profil
 ```
+
+Dokumentasi lebih rinci: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+(detail fitur dompet), [`docs/DECISIONS.md`](docs/DECISIONS.md) (keputusan
+desain & alasan), [`docs/PROGRESS.md`](docs/PROGRESS.md) (status milestone),
+[`AGENTS.md`](AGENTS.md) (panduan kerja untuk AI/agent).
 
 - State management: **Riverpod** (`Provider`, `FutureProvider`,
   `StateProvider`, `AsyncNotifierProvider`).
 - Database lokal: **Isar** (`TransactionModel`, UUID sebagai key logis,
   `isarId` auto-increment internal, status `pending/synced/failed`).
 - Sync: `POST` JSON ke Apps Script Web App untuk upsert/delete dan `GET
-  ?action=pull` untuk menarik data dari Sheet. Timeout 15 dtk, sukses jika
+?action=pull` untuk menarik data dari Sheet. Timeout 15 dtk, sukses jika
   HTTP 200/302.
 
 ## Prasyarat
@@ -72,10 +89,18 @@ flutter run                # debug
 flutter run --release      # release (pakai debug key bila key.properties absen)
 ```
 
-Analisis statis:
+Analisis statis & test:
 
 ```bash
 flutter analyze
+dart format lib test
+flutter test -j 1          # serial: test Isar perlu unduh native lib
+```
+
+Setelah mengubah model Isar, regenerasi skema dulu:
+
+```bash
+dart run build_runner build
 ```
 
 ## Konfigurasi sync (Google Sheets)
@@ -144,16 +169,15 @@ Ganti file placeholder di `assets/icon/app_icon.png` /
 - `android/gradle.properties` memakai `kotlin.incremental=false` sebagai
   workaround cache Kotlin korup (`Storage ... is already registered`).
 
-
 Kalau **Finance Tracker**, stack-nya:
 
-* **Flutter** — mobile app
-* **Dart** — bahasa pemrograman
-* **Riverpod** — state management
-* **Isar** — local database
-* **Google Apps Script** — backend/sync
-* **Google Sheets** — penyimpanan/backup cloud
-* **REST/HTTP** — komunikasi data dengan Apps Script
-* **UUID** — identifikasi transaksi & anti-duplicate sync
-* **Git/GitHub** — version control
-* **Android APK** — deployment/testing
+- **Flutter** — mobile app
+- **Dart** — bahasa pemrograman
+- **Riverpod** — state management
+- **Isar** — local database
+- **Google Apps Script** — backend/sync
+- **Google Sheets** — penyimpanan/backup cloud
+- **REST/HTTP** — komunikasi data dengan Apps Script
+- **UUID** — identifikasi transaksi & anti-duplicate sync
+- **Git/GitHub** — version control
+- **Android APK** — deployment/testing

@@ -1,0 +1,57 @@
+# AGENTS.md
+
+Panduan untuk AI/agent yang bekerja di repo **DuitKu** (`finance_tracker`).
+
+## Perintah wajib
+
+```bash
+flutter pub get                          # sinkron dependensi
+dart run build_runner build              # codegen Isar (.g.dart)
+flutter analyze                          # harus "No issues found!"
+dart format lib test                     # format kode sebelum selesai
+flutter test -j 1                        # test (serial; lihat catatan Isar)
+```
+
+Setelah mengubah model Isar (`@collection` / `@Index` / properti), selalu
+jalankan ulang `build_runner` lalu `flutter analyze` + `flutter test -j 1`.
+
+## Konvensi
+
+- **File `.g.dart`**: hasil codegen, jangan diedit manual kecuali menambahkan
+  satu baris `// ignore_for_file: experimental_member_use` di baris pertama
+  (generator tidak menyertakan lint itu). `build_runner` akan menghapus baris
+  ini setiap regenerasi — tambahkan lagi.
+- **State management**: Riverpod. Data jangka panjang pakai `AsyncNotifier`
+  (`walletListProvider`, `transactionListProvider`), turunan ringan pakai
+  `Provider`/`FutureProvider`. Jangan pakai `setState` untuk data Isar.
+- **Struktur fitur**: `features/<nama>/{data,domain,presentation}` — model &
+  repo di `data`, kelas murni (tanpa Isar/Riverpod) di `domain`, halaman +
+  provider di `presentation`.
+- **Kelas domain murni**: fungsi perhitungan (mis. `wallet_balance.dart`)
+  tidak boleh menyentuh Isar/Flutter, agar bisa diuji tanpa database.
+- **Bahasa**: komentar, nama variabel UI, dan dokumentasi memakai Bahasa
+  Indonesia.
+- **Test Isar**: pakai helper `test/isar_test_helper.dart`
+  (`initIsarForTest()` + `openTestIsar()`). Test Isar harus jalan dengan
+  `flutter test -j 1` (bila native lib harus diunduh, test paralel bisa
+  berebut file).
+
+## Batasan milestone
+
+- Milestone **M1 (Multi-Wallet)** dan **M2 (Integrasi Transaksi & Transfer
+  Antar-Dompet)** selesai. Fitur utang/piutang, cicilan, bunga/denda, dan sync
+  Sheets per-dompet/per-transfer **belum** dikerjakan — jangan tambahkan tanpa
+  instruksi eksplisit.
+- Transfer **bukan** pemasukan/pengeluaran: selalu koleksi terpisah
+  (`TransferModel`), jangan pernah dimasukkan ke `TransactionModel`.
+- Saldo dompet selalu **diturunkan** (`wallet_balance.dart`), tidak disimpan
+  di model mana pun — jangan menambahkan kolom saldo berjalan.
+- Perubahan schema transaksi/transfer harus menjaga data lama tetap terbaca
+  (lihat `docs/DECISIONS.md`).
+
+## Verifikasi akhir tugas
+
+1. `flutter analyze` → bersih.
+2. `dart format lib test` → tanpa perubahan tersisa.
+3. `flutter test -j 1` → semua lulus.
+4. Perbarui `docs/PROGRESS.md` bila status milestone berubah.

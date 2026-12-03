@@ -1,6 +1,7 @@
 import 'package:isar_community/isar.dart';
 import '../models/transaction_model.dart';
 import '../../domain/transaction_repository.dart';
+import '../../../wallet/data/services/wallet_migration.dart';
 
 class TransactionRepositoryImpl implements TransactionRepository {
   final Isar isar;
@@ -74,9 +75,18 @@ class TransactionRepositoryImpl implements TransactionRepository {
   @override
   Future<int> importTransactions(List<TransactionModel> remote) async {
     if (remote.isEmpty) return 0;
+
+    // Data dari Sheet tidak membawa dompet; pastikan selalu ada dompet
+    // default untuk menampung baris baru tanpa dompet.
+    final fallback = await WalletMigration.ensureActiveWallet(isar);
+
     var changed = 0;
     await isar.writeTxn(() async {
       for (final item in remote) {
+        if (item.walletUuid == null || item.walletUuid!.isEmpty) {
+          item.walletUuid = fallback.uuid;
+        }
+
         final existing = await isar.transactionModels
             .filter()
             .uuidEqualTo(item.uuid)
@@ -90,12 +100,17 @@ class TransactionRepositoryImpl implements TransactionRepository {
           continue;
         }
 
+        // Pemilik dompet transaksi lokal tidak pernah ditimpa oleh import.
+        // Baris lama tanpa dompet ikut dihubungkan ke dompet fallback.
+        existing.walletUuid ??= fallback.uuid;
+
         // Perubahan lokal yang belum terkirim selalu menang.
         if (existing.syncStatus != SyncStatus.synced) continue;
 
         // Deteksi edit manual di Sheet (updatedAt bisa tidak ikut berubah),
         // sekaligus tetap menerima perubahan versi yang lebih baru.
-        final contentChanged = existing.type != item.type ||
+        final contentChanged =
+            existing.type != item.type ||
             existing.amount != item.amount ||
             existing.category != item.category ||
             existing.note != item.note ||

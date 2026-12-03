@@ -16,6 +16,12 @@ class TransactionModel {
   late TransactionType type;
   late double amount;
   late String category;
+
+  /// UUID dompet pemilik transaksi. Nullable agar data lama tetap dapat
+  /// dibuka sebelum migrasi aplikasi menghubungkannya ke dompet default.
+  @Index()
+  String? walletUuid;
+
   String? note;
   late DateTime date;
 

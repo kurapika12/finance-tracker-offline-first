@@ -6,6 +6,9 @@ import '../../data/models/transaction_model.dart';
 import '../providers/transaction_list_provider.dart';
 import '../../../../core/utils/locale_provider.dart';
 import '../../../../core/utils/thousand_separator_formatter.dart';
+import '../../../wallet/data/models/wallet_model.dart';
+import '../../../wallet/presentation/pages/wallet_form_page.dart';
+import '../../../wallet/presentation/providers/wallet_list_provider.dart';
 
 class AddTransactionPage extends ConsumerStatefulWidget {
   final TransactionModel? existingTransaction;
@@ -24,6 +27,7 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
   late TransactionType _type;
   late DateTime _selectedDate;
   String? _category;
+  String? _walletUuid;
   bool _submitting = false;
 
   static final _currencyFormat = NumberFormat.decimalPattern('id_ID');
@@ -82,6 +86,7 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
     _customCategoryController = TextEditingController();
     _type = existing?.type ?? TransactionType.expense;
     _selectedDate = existing?.date ?? DateTime.now();
+    _walletUuid = existing?.walletUuid;
     final categories = _type == TransactionType.income
         ? _incomeCategories
         : _expenseCategories;
@@ -150,6 +155,23 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
     final category = _effectiveCategory();
     if (amount == null || category == null) return;
 
+    // Setiap transaksi wajib punya dompet. Pilih default bila belum dipilih.
+    final walletsAsync = ref.read(activeWalletsProvider);
+    final wallets = walletsAsync.valueOrNull ?? const <WalletModel>[];
+    if (wallets.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Buat dompet dulu sebelum menambah transaksi'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return;
+    }
+    final walletUuid = _walletUuid ?? _defaultWalletUuid(wallets);
+    if (walletUuid == null) return;
+
     setState(() => _submitting = true);
     try {
       final noteText = _noteController.text.trim();
@@ -160,6 +182,7 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
           ..type = _type
           ..amount = amount
           ..category = category
+          ..walletUuid = walletUuid
           ..note = noteText.isEmpty ? null : noteText
           ..date = _selectedDate
           ..updatedAt = now;
@@ -172,6 +195,7 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
           ..type = _type
           ..amount = amount
           ..category = category
+          ..walletUuid = walletUuid
           ..note = noteText.isEmpty ? null : noteText
           ..date = _selectedDate
           ..createdAt = now
@@ -183,6 +207,139 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
+  }
+
+  String? _defaultWalletUuid(List<WalletModel> wallets) {
+    for (final wallet in wallets) {
+      if (wallet.isDefault) return wallet.uuid;
+    }
+    return wallets.isEmpty ? null : wallets.first.uuid;
+  }
+
+  /// Daftar dompet yang boleh dipilih: dompet aktif + dompet arsip milik
+  /// transaksi yang sedang diedit (agar pemilik lama tetap terlihat).
+  List<WalletModel> _selectableWallets(List<WalletModel> all) {
+    return all
+        .where((w) => !w.isArchived || w.uuid == _walletUuid)
+        .toList(growable: false);
+  }
+
+  Widget _buildWalletSection(ThemeData theme) {
+    final walletsAsync = ref.watch(walletListProvider);
+
+    return walletsAsync.when(
+      loading: () => const Padding(
+        padding: EdgeInsets.symmetric(vertical: 8),
+        child: Center(
+          child: SizedBox(
+            height: 20,
+            width: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      ),
+      error: (error, _) => Text(
+        'Gagal memuat dompet: $error',
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.error,
+        ),
+      ),
+      data: (all) {
+        final wallets = _selectableWallets(all);
+        if (wallets.isEmpty) {
+          // Belum ada dompet sama sekali — wajib buat dulu.
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const _Label('Dompet'),
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.errorContainer.withValues(
+                    alpha: 0.4,
+                  ),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Belum ada dompet',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Transaksi butuh dompet. Buat dompet dulu '
+                      'sebelum menyimpan.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    FilledButton.tonalIcon(
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const WalletFormPage(),
+                        ),
+                      ),
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: const Text('Buat dompet'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        }
+
+        // Pastikan pilihan valid (default bila belum dipilih / tak ada lagi).
+        final selectedUuid =
+            (_walletUuid != null && wallets.any((w) => w.uuid == _walletUuid))
+            ? _walletUuid
+            : _defaultWalletUuid(wallets);
+        _walletUuid = selectedUuid;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const _Label('Dompet'),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: wallets.map((w) {
+                final active = w.uuid == selectedUuid;
+                return FilterChip(
+                  label: Text(w.isArchived ? '${w.name} (arsip)' : w.name),
+                  avatar: Icon(
+                    walletTypeIcons[w.type] ?? Icons.wallet_outlined,
+                    size: 16,
+                    color: active
+                        ? theme.colorScheme.onPrimary
+                        : theme.colorScheme.primary,
+                  ),
+                  selected: active,
+                  showCheckmark: false,
+                  onSelected: (_) => setState(() => _walletUuid = w.uuid),
+                  selectedColor: theme.colorScheme.primary,
+                  labelStyle: TextStyle(
+                    color: active
+                        ? theme.colorScheme.onPrimary
+                        : theme.colorScheme.onSurface,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 12,
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   @override
@@ -317,9 +474,8 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
                                   icon: Icons.arrow_downward_rounded,
                                   color: Colors.green.shade700,
                                   selected: _isIncome,
-                                  onTap: () => _onTypeChanged(
-                                    TransactionType.income,
-                                  ),
+                                  onTap: () =>
+                                      _onTypeChanged(TransactionType.income),
                                 ),
                               ),
                               const SizedBox(width: 12),
@@ -329,9 +485,8 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
                                   icon: Icons.arrow_upward_rounded,
                                   color: Colors.red.shade700,
                                   selected: !_isIncome,
-                                  onTap: () => _onTypeChanged(
-                                    TransactionType.expense,
-                                  ),
+                                  onTap: () =>
+                                      _onTypeChanged(TransactionType.expense),
                                 ),
                               ),
                             ],
@@ -339,6 +494,9 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
                         ],
                       ),
                     ),
+                    const SizedBox(height: 12),
+                    // Kartu pemilihan dompet (Multi-Wallet).
+                    _Card(child: _buildWalletSection(theme)),
                     const SizedBox(height: 12),
                     // Kartu detail: tanggal + kategori + catatan.
                     _Card(
@@ -356,8 +514,7 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
                                 vertical: 13,
                               ),
                               decoration: BoxDecoration(
-                                color: theme
-                                    .colorScheme.surfaceContainerHighest
+                                color: theme.colorScheme.surfaceContainerHighest
                                     .withValues(alpha: 0.5),
                                 borderRadius: BorderRadius.circular(14),
                               ),
@@ -376,17 +533,16 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
                                         'EEEE, d MMM yyyy',
                                         ready: localeReady,
                                       ),
-                                      style:
-                                          theme.textTheme.bodyMedium?.copyWith(
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w600,
+                                          ),
                                     ),
                                   ),
                                   Icon(
                                     Icons.chevron_right_rounded,
                                     size: 18,
-                                    color:
-                                        theme.colorScheme.onSurfaceVariant,
+                                    color: theme.colorScheme.onSurfaceVariant,
                                   ),
                                 ],
                               ),
@@ -447,13 +603,13 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
                                 ),
                                 filled: true,
                                 fillColor: theme.colorScheme.surface,
-                                contentPadding:
-                                    const EdgeInsets.symmetric(
+                                contentPadding: const EdgeInsets.symmetric(
                                   horizontal: 14,
                                   vertical: 13,
                                 ),
                               ),
-                              validator: (v) => _isCustomCategory &&
+                              validator: (v) =>
+                                  _isCustomCategory &&
                                       (v == null || v.trim().isEmpty)
                                   ? 'Kategori wajib diisi'
                                   : null,
@@ -466,8 +622,7 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
                             decoration: InputDecoration(
                               hintText: 'Catatan (opsional)…',
                               prefixIcon: const Padding(
-                                padding:
-                                    EdgeInsets.only(bottom: 24),
+                                padding: EdgeInsets.only(bottom: 24),
                                 child: Icon(Icons.note_outlined),
                               ),
                               border: OutlineInputBorder(
@@ -533,30 +688,54 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
                       alignment: WrapAlignment.center,
                       spacing: 4,
                       children: [
-                        _QuickAmount('25rb', 25000, accent, onPick: (v) {
-                          setState(() {
-                            _amountController.text =
-                                _currencyFormat.format(v);
-                          });
-                        }),
-                        _QuickAmount('50rb', 50000, accent, onPick: (v) {
-                          setState(() {
-                            _amountController.text =
-                                _currencyFormat.format(v);
-                          });
-                        }),
-                        _QuickAmount('100rb', 100000, accent, onPick: (v) {
-                          setState(() {
-                            _amountController.text =
-                                _currencyFormat.format(v);
-                          });
-                        }),
-                        _QuickAmount('500rb', 500000, accent, onPick: (v) {
-                          setState(() {
-                            _amountController.text =
-                                _currencyFormat.format(v);
-                          });
-                        }),
+                        _QuickAmount(
+                          '25rb',
+                          25000,
+                          accent,
+                          onPick: (v) {
+                            setState(() {
+                              _amountController.text = _currencyFormat.format(
+                                v,
+                              );
+                            });
+                          },
+                        ),
+                        _QuickAmount(
+                          '50rb',
+                          50000,
+                          accent,
+                          onPick: (v) {
+                            setState(() {
+                              _amountController.text = _currencyFormat.format(
+                                v,
+                              );
+                            });
+                          },
+                        ),
+                        _QuickAmount(
+                          '100rb',
+                          100000,
+                          accent,
+                          onPick: (v) {
+                            setState(() {
+                              _amountController.text = _currencyFormat.format(
+                                v,
+                              );
+                            });
+                          },
+                        ),
+                        _QuickAmount(
+                          '500rb',
+                          500000,
+                          accent,
+                          onPick: (v) {
+                            setState(() {
+                              _amountController.text = _currencyFormat.format(
+                                v,
+                              );
+                            });
+                          },
+                        ),
                       ],
                     ),
                   ],
@@ -644,7 +823,9 @@ class _TypeCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: selected
               ? color.withValues(alpha: 0.12)
-              : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
+              : theme.colorScheme.surfaceContainerHighest.withValues(
+                  alpha: 0.4,
+                ),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
             color: selected ? color : Colors.transparent,

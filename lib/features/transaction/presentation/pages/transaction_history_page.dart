@@ -7,6 +7,9 @@ import '../../../../core/utils/app_toast.dart';
 import '../../../../core/utils/greeting.dart';
 import '../../../../core/utils/locale_provider.dart';
 import '../../../profile/presentation/providers/user_provider.dart';
+import '../../../transfer/presentation/pages/transfer_list_page.dart';
+import '../../../wallet/presentation/pages/wallet_list_page.dart';
+import '../../../wallet/presentation/providers/wallet_list_provider.dart';
 import '../../data/models/transaction_model.dart';
 import '../providers/sync_status_provider.dart';
 import '../providers/transaction_filter_provider.dart';
@@ -200,6 +203,13 @@ class TransactionHistoryPage extends ConsumerWidget {
     final userName = nameAsync.valueOrNull ?? '';
     final greeting = greetingFor(DateTime.now());
 
+    // Peta uuid -> nama dompet untuk label ringkas di daftar transaksi.
+    final walletNames = <String, String>{};
+    for (final wallet
+        in ref.watch(walletListProvider).valueOrNull ?? const []) {
+      walletNames[wallet.uuid] = wallet.name;
+    }
+
     return Scaffold(
       backgroundColor: theme.colorScheme.surfaceContainerLowest,
       body: RefreshIndicator(
@@ -255,6 +265,18 @@ class TransactionHistoryPage extends ConsumerWidget {
                         income: income,
                         expense: expense,
                         currencyFormat: _currencyFormat,
+                        onWalletTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const WalletListPage(),
+                          ),
+                        ),
+                        onTransferTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const TransferListPage(),
+                          ),
+                        ),
                       ),
                       if (!isOnline) const _OfflineStrip(),
                       if (pendingCount > 0)
@@ -364,6 +386,9 @@ class TransactionHistoryPage extends ConsumerWidget {
                                 syncColor: _syncColor(t.syncStatus),
                                 currencyFormat: _currencyFormat,
                                 localeReady: localeReady,
+                                walletName: t.walletUuid == null
+                                    ? null
+                                    : walletNames[t.walletUuid],
                                 onTap: () => _openAddTransaction(
                                   context,
                                   existingTransaction: t,
@@ -710,12 +735,16 @@ class _BalanceCard extends ConsumerWidget {
     required this.income,
     required this.expense,
     required this.currencyFormat,
+    required this.onWalletTap,
+    required this.onTransferTap,
   });
 
   final double balance;
   final double income;
   final double expense;
   final NumberFormat currencyFormat;
+  final VoidCallback onWalletTap;
+  final VoidCallback onTransferTap;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -747,6 +776,35 @@ class _BalanceCard extends ConsumerWidget {
                 ),
               ),
               const Spacer(),
+              TextButton.icon(
+                onPressed: onTransferTap,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  foregroundColor: theme.colorScheme.tertiary,
+                ),
+                icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                label: const Text(
+                  'Transfer',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: onWalletTap,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  foregroundColor: theme.colorScheme.primary,
+                ),
+                icon: const Icon(
+                  Icons.account_balance_wallet_outlined,
+                  size: 16,
+                ),
+                label: const Text(
+                  'Dompet',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ),
               IconButton(
                 onPressed: () =>
                     ref.read(balanceVisibilityProvider.notifier).toggle(),
@@ -965,6 +1023,7 @@ class _TransactionTile extends StatelessWidget {
     required this.currencyFormat,
     required this.localeReady,
     required this.onTap,
+    this.walletName,
   });
 
   final TransactionModel transaction;
@@ -975,6 +1034,7 @@ class _TransactionTile extends StatelessWidget {
   final NumberFormat currencyFormat;
   final bool localeReady;
   final VoidCallback onTap;
+  final String? walletName;
 
   @override
   Widget build(BuildContext context) {
@@ -1019,7 +1079,13 @@ class _TransactionTile extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      formatIdDate(t.date, 'd MMM yyyy', ready: localeReady),
+                      walletName == null
+                          ? formatIdDate(
+                              t.date,
+                              'd MMM yyyy',
+                              ready: localeReady,
+                            )
+                          : '${formatIdDate(t.date, 'd MMM yyyy', ready: localeReady)} • $walletName',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       ),

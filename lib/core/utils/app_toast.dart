@@ -85,9 +85,7 @@ class _AppToastState extends State<_AppToast>
     _slide = Tween<Offset>(
       begin: const Offset(0, 0.35),
       end: Offset.zero,
-    ).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic),
-    );
+    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic));
     _controller.forward();
     _timer = Timer(widget.duration, _dismiss);
   }
@@ -128,10 +126,7 @@ class _AppToastState extends State<_AppToast>
           child: Material(
             color: Colors.transparent,
             child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 12,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               decoration: BoxDecoration(
                 color: theme.colorScheme.inverseSurface,
                 borderRadius: BorderRadius.circular(16),

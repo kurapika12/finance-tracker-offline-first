@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/utils/locale_provider.dart';
 import '../../../transaction/presentation/providers/transaction_list_provider.dart';
+import '../../../wallet/presentation/pages/wallet_list_page.dart';
+import '../../../wallet/presentation/providers/wallet_list_provider.dart';
 import '../providers/user_provider.dart';
 
 class ProfilePage extends ConsumerStatefulWidget {
@@ -64,7 +66,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       _nameController.text = name;
       _loaded = true;
     }
-    final initial = name.isNotEmpty ? name.trim()[0].toUpperCase() : '?';
+    final trimmedName = name.trim();
+    final initial = trimmedName.isNotEmpty ? trimmedName[0].toUpperCase() : '?';
 
     final txCount = txAsync.valueOrNull?.length ?? 0;
     final firstDate =
@@ -174,6 +177,32 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                 : const Text('Simpan nama'),
           ),
           const SizedBox(height: 16),
+          Text(
+            'Pengaturan',
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Builder(
+            builder: (context) {
+              final walletsAsync = ref.watch(walletListProvider);
+              final wallets = walletsAsync.valueOrNull ?? const [];
+              final activeCount = wallets.where((w) => !w.isArchived).length;
+              return _MenuTile(
+                icon: Icons.account_balance_wallet_outlined,
+                title: 'Dompet saya',
+                subtitle: walletsAsync.isLoading
+                    ? 'Memuat…'
+                    : '$activeCount dompet aktif',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const WalletListPage()),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 16),
           _InfoRow(
             icon: Icons.calendar_today_outlined,
             label: 'Mencatat sejak',
@@ -227,6 +256,70 @@ class _InfoRow extends StatelessWidget {
           Expanded(child: Text(label)),
           Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
         ],
+      ),
+    );
+  }
+}
+
+class _MenuTile extends StatelessWidget {
+  const _MenuTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: theme.colorScheme.surface,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(icon, size: 18, color: theme.colorScheme.primary),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    Text(
+                      subtitle,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

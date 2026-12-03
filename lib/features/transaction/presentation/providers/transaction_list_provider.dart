@@ -194,6 +194,7 @@ class TransactionListNotifier extends AsyncNotifier<List<TransactionModel>> {
       ..type = transaction.type
       ..amount = transaction.amount
       ..category = transaction.category
+      ..walletUuid = transaction.walletUuid
       ..note = transaction.note
       ..date = transaction.date
       ..syncStatus = SyncStatus.pending
