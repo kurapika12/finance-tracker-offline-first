@@ -38,16 +38,22 @@ jalankan ulang `build_runner` lalu `flutter analyze` + `flutter test -j 1`.
 
 ## Batasan milestone
 
-- Milestone **M1 (Multi-Wallet)** dan **M2 (Integrasi Transaksi & Transfer
-  Antar-Dompet)** selesai. Fitur utang/piutang, cicilan, bunga/denda, dan sync
-  Sheets per-dompet/per-transfer **belum** dikerjakan — jangan tambahkan tanpa
-  instruksi eksplisit.
+- Milestone **M1 (Multi-Wallet)**, **M2 (Transfer Antar-Dompet)**, dan
+  **M3 (Fondasi Utang & Piutang)** selesai. Pembayaran utang/piutang (M4),
+  cicilan, bunga/denda, dan sync Sheets per-dompet/per-transfer/per-catatan
+  **belum** dikerjakan — jangan tambahkan tanpa instruksi eksplisit.
 - Transfer **bukan** pemasukan/pengeluaran: selalu koleksi terpisah
   (`TransferModel`), jangan pernah dimasukkan ke `TransactionModel`.
+- Catatan utang/piutang juga koleksi terpisah (`DebtRecord`) — **tidak**
+  boleh menjadi `TransactionModel`/`TransferModel`, dan **tidak** punya
+  kolom status pelunasan: status diturunkan di `domain/debt_status.dart`
+  (siap menerima `paidAmount` dari M4).
 - Saldo dompet selalu **diturunkan** (`wallet_balance.dart`), tidak disimpan
   di model mana pun — jangan menambahkan kolom saldo berjalan.
-- Perubahan schema transaksi/transfer harus menjaga data lama tetap terbaca
-  (lihat `docs/DECISIONS.md`).
+- Arsip catatan utang/piutang hanya menyembunyikan dari daftar aktif;
+  jangan menghapus record maupun membatalkan dampak saldonya.
+- Perubahan schema transaksi/transfer/utang harus menjaga data lama tetap
+  terbaca (lihat `docs/DECISIONS.md`).
 
 ## Verifikasi akhir tugas
 

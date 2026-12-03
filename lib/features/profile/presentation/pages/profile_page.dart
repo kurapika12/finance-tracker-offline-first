@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/utils/locale_provider.dart';
+import '../../../debt/domain/debt_status.dart';
+import '../../../debt/presentation/pages/debt_list_page.dart';
+import '../../../debt/presentation/providers/debt_list_provider.dart';
 import '../../../transaction/presentation/providers/transaction_list_provider.dart';
 import '../../../wallet/presentation/pages/wallet_list_page.dart';
 import '../../../wallet/presentation/providers/wallet_list_provider.dart';
@@ -198,6 +201,26 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute(builder: (_) => const WalletListPage()),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 8),
+          Builder(
+            builder: (context) {
+              final debtsAsync = ref.watch(debtListProvider);
+              final summary = summarizeDebts(
+                debtsAsync.valueOrNull ?? const [],
+              );
+              return _MenuTile(
+                icon: Icons.handshake_outlined,
+                title: 'Utang & Piutang',
+                subtitle: debtsAsync.isLoading
+                    ? 'Memuat…'
+                    : '${summary.activeCount} catatan aktif',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const DebtListPage()),
                 ),
               );
             },

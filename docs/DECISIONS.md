@@ -137,3 +137,63 @@ transfer, sehingga:
 **Alternatif yang ditolak:** menyimpan saldo pada tiap dompet lalu memperbarui
 dua record — membutuhkan transaksi lintas record, risiko selisih bila gagal di
 tengah, dan menjadi sumber kebenaran kedua yang bisa tidak sinkron.
+
+## ADR-010: Utang/piutang koleksi terpisah, arsip tidak mengubah saldo
+
+**Status:** diterapkan (M3)
+
+Catatan utang/piutang direpresentasikan sebagai `@collection DebtRecord`
+terpisah dari `TransactionModel` dan `TransferModel`. Alasan:
+
+- laporan pemasukan/pengeluaran membaca `transactionListProvider` — catatan
+  utang/piutang otomatis tidak pernah ikut terhitung;
+- tidak ada tipe/enum baru yang bisa bocore ke filter kategori & sync Sheet;
+- tidak ada `syncStatus`, jadi tidak memicu jalur sync (Sheets di luar M3).
+
+Dampak saldo **hanya** lewat mekanisme turunan M2: `WalletBalance.debtIn`
+(debt terhubung → saldo dompet penerima bertambah) dan `WalletBalance.debtOut`
+(receivable terhubung → saldo dompet sumber berkurang). Catatan mode
+`unlinkedWallet` tidak pernah menyentuh saldo. Karena saldo diturunkan,
+edit/hapus/arsip catatan selalu konsisten tanpa kolom saldo berjalan.
+
+**Arsip tidak mengubah saldo:** `isArchived = true` hanya menyembunyikan
+catatan dari daftar aktif — uang yang sudah berpindah tetap tercermin di
+saldo dan histori tetap tersimpan (tidak ada penghapusan fisik di M3).
+
+**Relasi memakai `walletUuid` (UUID stabil)**, bukan nama dompet, sehingga
+rename dompet tidak memutus catatan. Aplikasi tidak punya "hapus dompet"
+(hanya arsip), jadi referensi tidak pernah menggantung.
+
+## ADR-011: Status utang/piutang diturunkan, bukan disimpan
+
+**Status:** diterapkan (M3), siap untuk M4
+
+Status (`Belum Dibayar` / `Sebagian` / `Lunas`) **tidak** menjadi kolom
+database. Ia diturunkan dari `initialAmount` dan total pembayaran valid oleh
+fungsi murni `computeDebtStatus` / `debtRemainingAmount` di
+`lib/features/debt/domain/debt_status.dart`.
+
+M3 belum punya pembayaran, jadi semua catatan berstatus `Belum Dibayar`
+(`paidAmount` default `0`). Struktur yang disiapkan untuk M4:
+
+- signature fungsi sudah menerima `paidAmount` — M4 tinggal meneruskan
+  Σ pembayaran tanpa mengubah bentuk;
+- `canEditDebt(paidAmount: …)` menjadi gerbang edit: catatan dengan
+  pembayaran tidak boleh diedit agar riwayat tidak rusak;
+- **belum ada** field `paidAmount` maupun koleksi pembayaran di M3 (tidak
+  prematur). Rencana M4: koleksi `DebtPaymentModel` terpisah, lalu
+  `paidAmount` dihitung dari Σ pembayaran per catatan.
+
+Tidak ada bunga, denda, maupun notifikasi jatuh tempo di milestone ini.
+
+## ADR-012: Optimasi performa daftar & perhitungan saldo
+
+**Status:** diterapkan (M3)
+
+- Dashboard tidak lagi memakai `ListView(shrinkWrap: true)` di dalam
+  `SliverToBoxAdapter` (yang membangun **semua** tile transaksi sekaligus).
+  Kini memakai `SliverMainAxisGroup` + `SliverList` yang membangun item
+  secara lazy — scroll tetap 60fps meski riwayat sudah puluhan ribu baris.
+- `calculateWalletBalances` mengelompokkan transaksi/transfer/utang per
+  `walletUuid` dalam satu pemindaian (O(n+m+k+w)) alih-alih menyaring
+  ulang daftar untuk tiap dompet (O(w×(n+m+k))).

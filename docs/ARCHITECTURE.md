@@ -1,8 +1,8 @@
-# Arsitektur — Multi-Wallet & Transfer
+# Arsitektur — Multi-Wallet, Transfer & Utang/Piutang
 
-Dokumen ini menjelaskan bagaimana fitur dompet (M1) dan transfer antar-dompet
-(M2) menempel ke arsitektur DuitKu yang sudah ada. Gambaran umum proyek ada di
-`README.md`.
+Dokumen ini menjelaskan bagaimana fitur dompet (M1), transfer antar-dompet
+(M2), dan utang/piutang (M3) menempel ke arsitektur DuitKu yang sudah ada.
+Gambaran umum proyek ada di `README.md`.
 
 ## Struktur fitur
 
@@ -18,11 +18,11 @@ lib/features/wallet/
   presentation/
     providers/wallet_repository_provider.dart
     providers/wallet_list_provider.dart     # AsyncNotifier<List<WalletModel>>
-    providers/wallet_balances_provider.dart # wallet + transaksi + transfer
+    providers/wallet_balances_provider.dart # wallet + tx + transfer + debt
     pages/wallet_list_page.dart
     pages/wallet_form_page.dart
 
-lib/features/transfer/                # baru di M2
+lib/features/transfer/                # M2
   data/
     models/transfer_model.dart        # @collection TransferModel (+ .g.dart)
     repositories/transfer_repository_impl.dart   # satu writeTxn per operasi
@@ -34,6 +34,21 @@ lib/features/transfer/                # baru di M2
     providers/transfer_list_provider.dart       # AsyncNotifier<List<TransferModel>>
     pages/transfer_form_page.dart               # tambah/edit transfer
     pages/transfer_list_page.dart               # riwayat + hapus
+
+lib/features/debt/                    # baru di M3 (utang & piutang)
+  data/
+    models/debt_record_model.dart     # @collection DebtRecord (+ .g.dart)
+    repositories/debt_record_repository_impl.dart  # satu writeTxn per operasi
+    repositories/debt_record_repository_provider.dart
+  domain/
+    debt_repository.dart              # kontrak (abstract, tanpa Isar)
+    debt_validation.dart              # validasi murni + parse nominal
+    debt_status.dart                  # status/sisa/ringkasan (murni, M4-ready)
+  presentation/
+    providers/debt_list_provider.dart           # AsyncNotifier<List<DebtRecord>>
+    pages/debt_list_page.dart                   # tab Utang/Piutang + arsip
+    pages/debt_form_page.dart                   # tambah/edit catatan
+    pages/debt_detail_page.dart                 # detail + edit + arsip
 ```
 
 Pola yang sama dengan fitur `transaction`: `domain` murni (bisa diuji tanpa
@@ -43,21 +58,27 @@ halaman.
 ## Model data
 
 ```text
-WalletModel                      TransactionModel (M1)      TransferModel (M2)
-├─ uuid   @Index unique          ├─ …properti lama (0–8)    ├─ uuid @Index unique
-├─ name                          └─ walletUuid String? @Index├─ fromWalletUuid
-├─ type   @enumerated                (id 9, null = lama)     ├─ toWalletUuid
-├─ initialBalance  (default 0)                             ├─ amount
-├─ isArchived / isDefault                                  ├─ date
-└─ createdAt / updatedAt                                   ├─ String? note
-                                                           └─ createdAt/updatedAt
+WalletModel      TransactionModel (M1)  TransferModel (M2)  DebtRecord (M3)
+├─ uuid @Index   ├─ …properti lama      ├─ uuid @Index      ├─ uuid @Index
+├─ name          └─ walletUuid String?  ├─ fromWalletUuid   ├─ type   @enumerated
+├─ type @enum       @Index (id 9)       ├─ toWalletUuid     ├─ personName
+├─ initialBalance                       ├─ amount           ├─ initialAmount
+├─ isArchived / isDefault               ├─ date             ├─ borrowedAt
+└─ createdAt / updatedAt                ├─ String? note     ├─ DateTime? dueAt
+                                        └─ createdAt/       ├─ String? note
+                                            updatedAt       ├─ mode   @enumerated
+                                                            ├─ String? walletUuid
+                                                            ├─ isArchived
+                                                            └─ createdAt/updatedAt
 ```
 
-- `walletUuid` sengaja **nullable dan tidak unique**: data lama tetap terbaca,
-  banyak transaksi menunjuk satu dompet, `null` = penanda "belum termigrasi".
-- `TransferModel` terpisah dari transaksi: tidak punya `type` maupun
-  `syncStatus` — transfer tidak bisa tercampur ke laporan income/expense dan
-  tidak ikut sync Sheets (di luar cakupan M2).
+- `walletUuid` di transaksi **nullable dan tidak unique**: data lama tetap
+  terbaca, banyak transaksi menunjuk satu dompet, `null` = "belum termigrasi".
+- `TransferModel` terpisah: tidak punya `type` maupun `syncStatus`.
+- `DebtRecord` juga terpisah dari transaksi & transfer: `type`
+  (`debt`/`receivable`) hanya berlaku di dalam koleksinya, `walletUuid` nullable
+  (`null` = mode `unlinkedWallet`), dan **tidak menyimpan status pelunasan**
+  maupun saldo (lihat ADR-010/011).
 
 ## Alur saldo
 
@@ -67,20 +88,32 @@ saldo dompet = initialBalance
              − Σ expense (transaksi tipe expense dengan walletUuid == uuid)
              + Σ transfer masuk (toWalletUuid == uuid)
              − Σ transfer keluar (fromWalletUuid == uuid)
+             + Σ utang terhubung   (debt      mode linked, walletUuid == uuid)
+             − Σ piutang terhubung (receivable mode linked, walletUuid == uuid)
 ```
 
 - `domain/wallet_balance.dart` menghitung semuanya tanpa menyentuh Isar:
   `calculateWalletBalance`, `calculateWalletBalances`,
   `calculateTotalWalletBalance`.
-- **Satu sumber perhitungan**: tidak ada kolom saldo tersimpan di `WalletModel`
-  maupun tempat lain, sehingga edit/hapus transaksi maupun transfer otomatis
-  konsisten dan transfer bersifat atomik (lihat ADR-008/009).
-- **`initialBalance` tidak pernah dihitung sebagai pemasukan**, dan transfer
-  tidak pernah dihitung sebagai income/expense — total saldo seluruh dompet
-  tidak berubah karena transfer.
+- **Satu sumber perhitungan**: tidak ada kolom saldo tersimpan, sehingga
+  edit/hapus transaksi, transfer, maupun catatan utang/piutang otomatis
+  konsisten (ADR-008/009/010).
+- `initialBalance` tidak pernah dihitung sebagai pemasukan; transfer tidak
+  pernah dihitung sebagai income/expense; **utang/piutang juga tidak** —
+  dampaknya hanya melalui `debtIn`/`debtOut`.
+- Arsip catatan utang/piutang **tidak** membatalkan dampak saldonya.
+- Catatan `unlinkedWallet` tidak pernah masuk perhitungan mana pun.
 - Kartu total di halaman Dompet = jumlah seluruh saldo aktif. (Kartu "Total
   saldo" di Dashboard masih menampilkan selisih transaksi — lihat
   `docs/PROGRESS.md`.)
+
+## Status utang/piutang (fondasi M4)
+
+`domain/debt_status.dart` (murni): `computeDebtStatus(initialAmount,
+paidAmount: 0)` → `Belum Dibayar`/`Sebagian`/`Lunas`;
+`debtRemainingAmount`, `canEditDebt`, `summarizeDebts` (ringkasan halaman
+daftar). Tidak ada kolom status di database — M4 meneruskan Σ pembayaran ke
+parameter `paidAmount` (ADR-011).
 
 ## Migrasi (dijalankan di `isar_service.dart`)
 
@@ -89,7 +122,8 @@ aditif (koleksi baru, properti nullable baru) diotomasi Isar Core saat file DB
 dibuka; migrasi *data* dilakukan aplikasi:
 
 ```text
-Isar.open([TransactionModelSchema, WalletModelSchema, TransferModelSchema])
+Isar.open([TransactionModelSchema, WalletModelSchema, TransferModelSchema,
+           DebtRecordSchema])
   └─ WalletMigration.run(isar)
        ├─ tidak ada transaksi walletUuid == null → selesai (0)
        ├─ ensureActiveWallet(isar)
@@ -99,8 +133,8 @@ Isar.open([TransactionModelSchema, WalletModelSchema, TransferModelSchema])
        └─ set walletUuid = dompet tersebut untuk semua transaksi orphan
 ```
 
-Sifat: **idempotent** (dijalankan berapa kali pun hasilnya sama) dan tidak
-pernah mengubah `initialBalance` dompet yang sudah ada.
+Sifat: **idempotent** dan tidak pernah mengubah `initialBalance` dompet yang
+sudah ada. Penambahan `DebtRecordSchema` (M3) murni aditif — data lama aman.
 
 `WalletMigration.ensureActiveWallet(isar)` juga dipakai saat import data dari
 Google Sheets sebagai fallback bila baris Sheet tidak menyebut dompet.
@@ -114,25 +148,30 @@ Google Sheets sebagai fallback bila baris Sheet tidak menyebut dompet.
 | `activeWalletsProvider` | `Provider` | dompet aktif saja |
 | `defaultWalletProvider` | `Provider` | dompet default pertama |
 | `transactionListProvider` | `AsyncNotifier` | transaksi (sudah ada) |
-| `transferListProvider` | `AsyncNotifier` | transfer (baru di M2) |
+| `transferListProvider` | `AsyncNotifier` | transfer (M2) |
+| `debtListProvider` | `AsyncNotifier` | utang/piutang (M3) |
 
 - Form transaksi menyimpan `walletUuid` terpilih di state lokal dan mengisi
   default dari `defaultWalletProvider`.
 - `walletBalancesProvider` menggabungkan `walletListProvider` +
-  `transactionListProvider` + `transferListProvider` → setiap perubahan salah
-  satunya langsung memperbarui seluruh tampilan saldo.
+  `transactionListProvider` + `transferListProvider` + `debtListProvider` →
+  setiap perubahan salah satunya langsung memperbarui seluruh tampilan saldo.
 
-## Akses fitur transfer
+## Akses fitur
 
-- Dashboard (kartu saldo): tombol **Transfer** di samping tombol **Dompet**.
-- Halaman Dompet: ikon transfer di app bar.
-- Halaman Transfer: riwayat, tap untuk edit/detail, swipe untuk hapus
-  (konfirmasi + Urungkan), FAB untuk buat baru.
+- **Transfer**: tombol di kartu saldo Dashboard + ikon app bar halaman Dompet;
+  riwayat, tap edit, swipe hapus (konfirmasi + Urungkan).
+- **Utang & Piutang**: menu "Utang & Piutang" di halaman Profil → dua tab
+  (Utang/Piutang), ringkasan sisa + jumlah aktif, daftar per jenis, FAB tambah,
+  tap → detail (edit/arsip), tombol arsip di app bar untuk melihat histori.
+  Form memilih mode `linkedWallet`/`unlinkedWallet`; dompet penerima (debt)
+  / sumber (receivable) menampilkan saldo saat dipilih.
 
 ## Interaksi dengan sync Google Sheets
 
-M1/M2 **tidak** menambah kolom dompet maupun transfer ke Sheet. Saat pull, baris
-Sheet masuk dengan `walletUuid == null` lalu ditautkan ke dompet fallback aktif
-oleh `ensureActiveWallet`. Transfer tidak disinkronkan sama sekali. Perubahan
-format Sheet adalah pekerjaan milestone berikutnya.
+M1–M3 **tidak** menambah kolom dompet, transfer, maupun utang/piutang ke
+Sheet. Saat pull, baris Sheet masuk dengan `walletUuid == null` lalu ditautkan
+ke dompet fallback aktif oleh `ensureActiveWallet`. Transfer dan catatan
+utang/piutang tidak disinkronkan sama sekali. Perubahan format Sheet adalah
+pekerjaan milestone berikutnya.
 

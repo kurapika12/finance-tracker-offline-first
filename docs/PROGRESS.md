@@ -6,8 +6,95 @@ Status pengembangan DuitKu per milestone.
 | ------------------------------------------------------------------------ | ------------- | ---------- |
 | M0 — Fondasi (dashboard, CRUD transaksi, analisa, profil, sync dua arah) | Selesai       | 2026-11    |
 | M1 — Multi-Wallet Foundation                                             | Selesai       | 2026-12-03 |
-| M2 — Integrasi Transaksi & Transfer Antar-Dompet                         | **Selesai**   | 2026-12-03 |
-| M3 — Fitur lanjutan (belum dikerjakan)                                   | Belum dimulai | —          |
+| M2 — Integrasi Transaksi & Transfer Antar-Dompet                         | Selesai       | 2026-12-03 |
+| M3 — Debt & Receivable Foundation                                        | **Selesai**   | 2026-12-03 |
+| M4 — Pembayaran utang/piutang (belum dikerjakan)                         | Belum dimulai | —          |
+
+## M3 — Debt & Receivable Foundation
+
+### Audit awal M1/M2
+
+Diverifikasi sebelum coding: `flutter analyze` bersih, 59 test lulus, pola
+`{data,domain,presentation}` konsisten, saldo turunan M2
+(`wallet_balance.dart` + `walletBalancesProvider`) siap diperluas, Insight
+hanya membaca `transactionListProvider` (laporan aman), dan navigasi Profil
+menjadi rumah menu non-cash-flow. Tidak ada masalah fundamental.
+
+### Terpasang
+
+- **Model `DebtRecord`** (`lib/features/debt/data/models/`): uuid unik,
+  `type` (`debt`/`receivable`), `personName`, `initialAmount`, `borrowedAt`,
+  `dueAt?`, `note?`, `mode` (`linkedWallet`/`unlinkedWallet`), `walletUuid?`
+  (UUID stabil), `isArchived`, createdAt/updatedAt. Koleksi terpisah dari
+  transaksi & transfer; tanpa `syncStatus` (Sheets di luar M3).
+- **Domain murni**:
+  - `debt_validation.dart` — nama wajib, nominal > 0, dompet wajib untuk mode
+    terhubung, hanya dompet aktif (dompet arsip milik catatan diedit tetap
+    diterima), parse format ribuan.
+  - `debt_status.dart` — `computeDebtStatus` (Belum Dibayar/Sebagian/Lunas),
+    `debtRemainingAmount`, `canEditDebt`, `summarizeDebts` — semua tanpa field
+    status di DB, siap menerima `paidAmount` dari M4 (ADR-011).
+- **Repository + provider**: `DebtRecordRepositoryImpl` (satu `writeTxn` per
+  operasi, urut `borrowedAt` desc, arsip tanpa hapus fisik),
+  `debtRepositoryProvider`, `debtListProvider` (`AsyncNotifier` dengan
+  add/update/setArchived).
+- **Saldo**: `WalletBalance` punya `debtIn`/`debtOut`;
+  `walletBalancesProvider` kini menggabungkan dompet + transaksi + transfer +
+  utang/piutang. Debt terhubung menambah saldo penerima, receivable terhubung
+  mengurangi saldo sumber, catatan tanpa dompet tidak berdampak, arsip tetap
+  berdampak (uang sudah berpindah), dan tidak ada satu pun yang masuk
+  `income`/`expense` (ADR-010).
+- **UI**:
+  - `DebtListPage` — dua tab Utang/Piutang, kartu ringkasan (sisa utang,
+    sisa piutang, jumlah catatan aktif), daftar per jenis (nama orang, tanggal,
+    status chip, indikator dompet/tanpa dompet, sisa nominal), tombol arsip
+    di app bar, FAB tambah, loading/error/empty state.
+  - `DebtFormPage` — nominal format ribuan, nama orang, mode chips
+    (Terhubung/Tanpa dompet), pemilih dompet dengan saldo saat dipilih +
+    label "Dompet penerima"/"Dompet sumber", tanggal pinjam, jatuh tempo
+    opsional (bisa dihapus), catatan, peringatan non-blocking saldo negatif
+    (ADR-007), empty-state "belum ada dompet" dengan jalan keluar ke mode
+    tanpa dompet.
+  - `DebtDetailPage` — seluruh informasi, sisa + status, edit, arsip/aktifkan.
+  - Akses: menu **"Utang & Piutang"** di halaman Profil (dengan jumlah
+    catatan aktif).
+- **Performa (anti-lag)**: dashboard tidak lagi memakai
+  `ListView(shrinkWrap)` — kini `SliverMainAxisGroup` + `SliverList` lazy;
+  `calculateWalletBalances` mengelompokkan per `walletUuid` dalam satu
+  pemindaian (ADR-012).
+
+### Test
+
+`flutter test -j 1` → **92 lulus** (59 dari M0–M2 + 33 baru di M3).
+
+- `test/debt_record_test.dart` — 18 test: buat debt/receivable, uuid ganda
+  ditolak, edit + `updatedAt`, validasi nama/nominal/mode, hanya dompet
+  aktif, arsip menjaga histori, fungsi status (belum/sebagian/lunas, sisa,
+  canEdit), ringkasan, parse nominal.
+- `test/debt_balance_test.dart` — 9 test: debt + saldo, receivable − saldo,
+  tanpa dompet tidak berubah, arsip tetap berdampak, edit konsisten,
+  bukan income/expense, integrasi tx+transfer+debt, transfer tak terganggu,
+  DB era M0 utuh dengan 4 koleksi.
+- `test/debt_list_page_test.dart` — 6 widget test: loading, empty Utang,
+  empty Piutang, daftar (nama/status/sisa/aktif), arsip toggle, error state.
+
+### Belum dikerjakan (batas M3)
+
+- Pembayaran, cicilan/pembayaran sebagian, pelunasan, notifikasi jatuh tempo,
+  bunga & denda.
+- Sync Google Sheets untuk dompet, transfer, maupun utang/piutang.
+- Perubahan besar pada dashboard & Insight (hanya optimasi performa).
+- Kartu "Total saldo" di Dashboard masih menampilkan selisih
+  pemasukan−pengeluaran transaksi (bukan saldo dompet).
+
+### Technical debt (menyusul M1/M2)
+
+- `pubspec.yaml` version `1.0.0+1` sedangkan UI Profil menampilkan `v1.3.0`.
+- `README.md` masih menyimpan blok catatan lama di akhir file.
+- Baris `// ignore_for_file: experimental_member_use` di tiap `*.g.dart`
+  harus ditambahkan ulang setiap `build_runner`.
+- Belum ada widget test untuk halaman **form** transfer & form utang/piutang
+  (daftar sudah punya widget test).
 
 ## M2 — Integrasi Transaksi & Transfer Antar-Dompet
 

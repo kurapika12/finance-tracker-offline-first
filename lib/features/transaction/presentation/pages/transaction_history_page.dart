@@ -229,114 +229,124 @@ class TransactionHistoryPage extends ConsumerWidget {
                 onSyncTap: () => _handleSync(context, ref),
               ),
             ),
-            SliverToBoxAdapter(
-              child: transactionsAsync.when(
-                data: (transactions) {
-                  final pendingCount = transactions
-                      .where((t) => t.syncStatus != SyncStatus.synced)
-                      .length;
+            transactionsAsync.when(
+              data: (transactions) {
+                final pendingCount = transactions
+                    .where((t) => t.syncStatus != SyncStatus.synced)
+                    .length;
 
-                  // Daftar kategori unik untuk chip filter.
-                  final categories =
-                      transactions.map((t) => t.category).toSet().toList()
-                        ..sort(
-                          (a, b) => a.toLowerCase().compareTo(b.toLowerCase()),
-                        );
+                // Daftar kategori unik untuk chip filter.
+                final categories =
+                    transactions.map((t) => t.category).toSet().toList()..sort(
+                      (a, b) => a.toLowerCase().compareTo(b.toLowerCase()),
+                    );
 
-                  final filtered = selectedCategory == null
-                      ? transactions
-                      : transactions
-                            .where(
-                              (t) =>
-                                  t.category.toLowerCase() ==
-                                  selectedCategory.toLowerCase(),
-                            )
-                            .toList();
+                final filtered = selectedCategory == null
+                    ? transactions
+                    : transactions
+                          .where(
+                            (t) =>
+                                t.category.toLowerCase() ==
+                                selectedCategory.toLowerCase(),
+                          )
+                          .toList();
 
-                  final balance = _calculateBalance(filtered);
-                  final income = _sumByType(filtered, TransactionType.income);
-                  final expense = _sumByType(filtered, TransactionType.expense);
+                final balance = _calculateBalance(filtered);
+                final income = _sumByType(filtered, TransactionType.income);
+                final expense = _sumByType(filtered, TransactionType.expense);
 
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _BalanceCard(
-                        balance: balance,
-                        income: income,
-                        expense: expense,
-                        currencyFormat: _currencyFormat,
-                        onWalletTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const WalletListPage(),
-                          ),
-                        ),
-                        onTransferTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const TransferListPage(),
-                          ),
-                        ),
-                      ),
-                      if (!isOnline) const _OfflineStrip(),
-                      if (pendingCount > 0)
-                        _PendingStrip(
-                          count: pendingCount,
-                          onTap: () => ref
-                              .read(transactionListProvider.notifier)
-                              .retryPending(),
-                        ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
-                        child: Row(
-                          children: [
-                            Text(
-                              selectedCategory == null
-                                  ? 'Transaksi terakhir'
-                                  : 'Hasil filter',
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.bold,
+                // Header daftar + kartu saldo tetap satu kotak; tile transaksi
+                // dibangun lazy oleh SliverList (bukan shrinkWrap) supaya
+                // riwayat panjang tidak membuat frame turun saat scroll.
+                return SliverMainAxisGroup(
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _BalanceCard(
+                            balance: balance,
+                            income: income,
+                            expense: expense,
+                            currencyFormat: _currencyFormat,
+                            onWalletTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const WalletListPage(),
                               ),
                             ),
-                            const Spacer(),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 4,
+                            onTransferTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const TransferListPage(),
                               ),
-                              decoration: BoxDecoration(
-                                color: theme.colorScheme.primaryContainer,
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Text(
-                                '${filtered.length}',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                  color: theme.colorScheme.onPrimaryContainer,
+                            ),
+                          ),
+                          if (!isOnline) const _OfflineStrip(),
+                          if (pendingCount > 0)
+                            _PendingStrip(
+                              count: pendingCount,
+                              onTap: () => ref
+                                  .read(transactionListProvider.notifier)
+                                  .retryPending(),
+                            ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+                            child: Row(
+                              children: [
+                                Text(
+                                  selectedCategory == null
+                                      ? 'Transaksi terakhir'
+                                      : 'Hasil filter',
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.bold,
+                                  ),
                                 ),
-                              ),
+                                const Spacer(),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: theme.colorScheme.primaryContainer,
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: Text(
+                                    '${filtered.length}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      color:
+                                          theme.colorScheme.onPrimaryContainer,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
+                          ),
+                          if (categories.isNotEmpty)
+                            _CategoryFilterBar(
+                              categories: categories,
+                              selected: selectedCategory,
+                              onSelected: (value) =>
+                                  ref
+                                          .read(
+                                            selectedCategoryFilterProvider
+                                                .notifier,
+                                          )
+                                          .state =
+                                      value,
+                              iconFor: _categoryIcon,
+                            ),
+                        ],
                       ),
-                      if (categories.isNotEmpty)
-                        _CategoryFilterBar(
-                          categories: categories,
-                          selected: selectedCategory,
-                          onSelected: (value) =>
-                              ref
-                                      .read(
-                                        selectedCategoryFilterProvider.notifier,
-                                      )
-                                      .state =
-                                  value,
-                          iconFor: _categoryIcon,
-                        ),
-                      if (transactions.isEmpty)
-                        const _EmptyState()
-                      else if (filtered.isEmpty)
-                        _NoFilterResult(
+                    ),
+                    if (transactions.isEmpty)
+                      const SliverToBoxAdapter(child: _EmptyState())
+                    else if (filtered.isEmpty)
+                      SliverToBoxAdapter(
+                        child: _NoFilterResult(
                           category: selectedCategory ?? '',
                           onReset: () =>
                               ref
@@ -345,66 +355,77 @@ class TransactionHistoryPage extends ConsumerWidget {
                                       )
                                       .state =
                                   null,
-                        )
-                      else
-                        ListView.separated(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
-                          itemCount: filtered.length,
-                          separatorBuilder: (_, _) => const SizedBox(height: 8),
-                          itemBuilder: (context, index) {
-                            final t = filtered[index];
-                            final isIncome = t.type == TransactionType.income;
-                            return Dismissible(
-                              key: Key(t.uuid),
-                              direction: DismissDirection.endToStart,
-                              background: Container(
-                                decoration: BoxDecoration(
-                                  color: Colors.red.shade400,
-                                  borderRadius: BorderRadius.circular(18),
-                                ),
-                                alignment: Alignment.centerRight,
-                                padding: const EdgeInsets.only(right: 20),
-                                child: const Icon(
-                                  Icons.delete_outline,
-                                  color: Colors.white,
-                                ),
-                              ),
-                              confirmDismiss: (_) => _confirmDelete(context, t),
-                              onDismissed: (_) {
-                                ref
-                                    .read(transactionListProvider.notifier)
-                                    .delete(t.uuid);
-                                _showDeleteSnackBar(context, ref, t);
-                              },
-                              child: _TransactionTile(
-                                transaction: t,
-                                isIncome: isIncome,
-                                icon: _categoryIcon(t.category),
-                                syncIcon: _syncIcon(t.syncStatus),
-                                syncColor: _syncColor(t.syncStatus),
-                                currencyFormat: _currencyFormat,
-                                localeReady: localeReady,
-                                walletName: t.walletUuid == null
-                                    ? null
-                                    : walletNames[t.walletUuid],
-                                onTap: () => _openAddTransaction(
-                                  context,
-                                  existingTransaction: t,
-                                ),
-                              ),
-                            );
-                          },
                         ),
-                    ],
-                  );
-                },
-                loading: () => const SizedBox(
+                      )
+                    else
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
+                        sliver: SliverList(
+                          delegate: SliverChildBuilderDelegate(
+                            childCount: filtered.length,
+                            (context, index) {
+                              final t = filtered[index];
+                              final isIncome = t.type == TransactionType.income;
+                              return Padding(
+                                padding: EdgeInsets.only(
+                                  bottom: index == filtered.length - 1 ? 0 : 8,
+                                ),
+                                child: Dismissible(
+                                  key: Key(t.uuid),
+                                  direction: DismissDirection.endToStart,
+                                  background: Container(
+                                    decoration: BoxDecoration(
+                                      color: Colors.red.shade400,
+                                      borderRadius: BorderRadius.circular(18),
+                                    ),
+                                    alignment: Alignment.centerRight,
+                                    padding: const EdgeInsets.only(right: 20),
+                                    child: const Icon(
+                                      Icons.delete_outline,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  confirmDismiss: (_) =>
+                                      _confirmDelete(context, t),
+                                  onDismissed: (_) {
+                                    ref
+                                        .read(transactionListProvider.notifier)
+                                        .delete(t.uuid);
+                                    _showDeleteSnackBar(context, ref, t);
+                                  },
+                                  child: _TransactionTile(
+                                    transaction: t,
+                                    isIncome: isIncome,
+                                    icon: _categoryIcon(t.category),
+                                    syncIcon: _syncIcon(t.syncStatus),
+                                    syncColor: _syncColor(t.syncStatus),
+                                    currencyFormat: _currencyFormat,
+                                    localeReady: localeReady,
+                                    walletName: t.walletUuid == null
+                                        ? null
+                                        : walletNames[t.walletUuid],
+                                    onTap: () => _openAddTransaction(
+                                      context,
+                                      existingTransaction: t,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+              loading: () => const SliverToBoxAdapter(
+                child: SizedBox(
                   height: 300,
                   child: Center(child: CircularProgressIndicator()),
                 ),
-                error: (e, _) => SizedBox(
+              ),
+              error: (e, _) => SliverToBoxAdapter(
+                child: SizedBox(
                   height: 300,
                   child: Center(child: Text('Error: $e')),
                 ),
