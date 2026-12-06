@@ -27,6 +27,7 @@ WalletModel _wallet({
   required String name,
   double initialBalance = 0,
   bool isDefault = false,
+  bool isArchived = false,
 }) {
   final now = DateTime(2026, 1, 1);
   return WalletModel()
@@ -35,6 +36,7 @@ WalletModel _wallet({
     ..type = WalletType.cash
     ..initialBalance = initialBalance
     ..isDefault = isDefault
+    ..isArchived = isArchived
     ..createdAt = now
     ..updatedAt = now;
 }
@@ -156,6 +158,24 @@ void main() {
       expect(balances[0].balance, 15000);
       expect(balances[1].balance, 170000);
       expect(calculateTotalWalletBalance(balances), 185000);
+    });
+
+    test('total saldo ikut menghitung dompet arsip (M5)', () {
+      final wallets = [
+        _wallet(uuid: 'w1', name: 'Tunai', initialBalance: 100000),
+        _wallet(
+          uuid: 'w2',
+          name: 'Arsip',
+          initialBalance: 20000,
+          isArchived: true,
+        ),
+      ];
+
+      final balances = calculateWalletBalances(wallets, const []);
+
+      // Arsip hanya menyembunyikan dari daftar aktif — uangnya tetap ada
+      // dan wajib ikut jumlah "Total saldo" di Dashboard.
+      expect(calculateTotalWalletBalance(balances), 120000);
     });
   });
 }

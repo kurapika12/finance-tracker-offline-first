@@ -1,28 +1,28 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
-import '../../../../core/utils/locale_provider.dart';
+import '../../../../core/utils/period_filter.dart';
+import '../../../../core/widgets/period_filter_bar.dart';
+import '../../../debt/presentation/pages/debt_list_page.dart';
+import '../../../debt/presentation/providers/debt_list_provider.dart';
+import '../../../debt/presentation/providers/debt_payment_list_provider.dart';
+import '../../../debt/presentation/widgets/debt_summary_card.dart';
 import '../../../transaction/data/models/transaction_model.dart';
+import '../../../transaction/domain/transaction_summary.dart';
+import '../../../transaction/presentation/providers/period_filter_provider.dart';
 import '../../../transaction/presentation/providers/transaction_list_provider.dart';
-import '../providers/insight_month_filter_provider.dart';
 
 class InsightPage extends ConsumerWidget {
   const InsightPage({super.key});
 
   static final _currency = NumberFormat.decimalPattern('id_ID');
 
-  static double _sum(Iterable<TransactionModel> list, TransactionType type) {
-    return list
-        .where((e) => e.type == type)
-        .fold<double>(0, (total, e) => total + e.amount);
-  }
-
   List<_Tip> _buildTips({
     required double income,
     required double expense,
     required double? expenseRatio,
     required List<MapEntry<String, double>> topExpense,
-    required double? trend,
+    required double? expenseTrend,
     required int transactionCount,
   }) {
     final tips = <_Tip>[];
@@ -104,21 +104,22 @@ class InsightPage extends ConsumerWidget {
       }
     }
 
-    if (trend != null) {
-      if (trend > 0.2) {
+    if (expenseTrend != null) {
+      if (expenseTrend > 0.2) {
         tips.add(
           _Tip(
             Icons.trending_up_rounded,
-            'Pengeluaran naik ${(trend * 100).toStringAsFixed(0)}% '
-            'dibanding bulan sebelumnya. Cek transaksi terbesar pada periode ini.',
+            'Pengeluaran naik ${(expenseTrend * 100).toStringAsFixed(0)}% '
+            'dibanding periode sebelumnya. Cek transaksi terbesar pada '
+            'periode ini.',
           ),
         );
-      } else if (trend < -0.2) {
+      } else if (expenseTrend < -0.2) {
         tips.add(
           _Tip(
             Icons.trending_down_rounded,
-            'Pengeluaran turun ${(-trend * 100).toStringAsFixed(0)}% '
-            'dibanding bulan sebelumnya. Pola hemat yang bagus!',
+            'Pengeluaran turun ${(-expenseTrend * 100).toStringAsFixed(0)}% '
+            'dibanding periode sebelumnya. Pola hemat yang bagus!',
           ),
         );
       }
@@ -148,8 +149,8 @@ class InsightPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final txAsync = ref.watch(transactionListProvider);
-    final selectedMonth = ref.watch(insightMonthFilterProvider);
-    final localeReady = ref.watch(localeReadyProvider).valueOrNull ?? false;
+    final period = ref.watch(periodFilterProvider);
+    final periodRange = resolvePeriodRange(period);
     final theme = Theme.of(context);
 
     return Scaffold(
@@ -199,194 +200,363 @@ class InsightPage extends ConsumerWidget {
             );
           }
 
-          final months = tx
-              .map((e) => DateTime(e.date.year, e.date.month))
-              .toSet();
-          if (selectedMonth != null) {
-            months.add(DateTime(selectedMonth.year, selectedMonth.month));
-          }
-          final monthList = months.toList()..sort((a, b) => b.compareTo(a));
-
-          final filtered = selectedMonth == null
-              ? tx
-              : tx
-                    .where(
-                      (e) =>
-                          e.date.year == selectedMonth.year &&
-                          e.date.month == selectedMonth.month,
-                    )
-                    .toList();
-
-          final income = _sum(filtered, TransactionType.income);
-          final expense = _sum(filtered, TransactionType.expense);
-          final balance = income - expense;
+          // Satu filter periode yang sama dengan Dashboard; income/expense
+          // hanya dari TransactionModel — transfer, utang/piutang, dan
+          // pembayaran tidak pernah masuk (ADR-017).
+          final periodData = filterAndSummarize(tx, range: periodRange);
+          final filtered = periodData.transactions;
+          final summary = periodData.summary;
+          final income = summary.income;
+          final expense = summary.expense;
+          final balance = summary.net;
           final expenseRatio = income > 0 ? expense / income : null;
 
-          final byCat = <String, double>{};
-          for (final e in filtered) {
-            if (e.type != TransactionType.expense) continue;
-            byCat.update(
-              e.category,
-              (v) => v + e.amount,
-              ifAbsent: () => e.amount,
+          if (filtered.isEmpty) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.event_busy_rounded,
+                      size: 64,
+                      color: theme.colorScheme.outline,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Tidak ada transaksi pada periode ini',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Periode "${period.label}" belum memiliki data. '
+                      'Pilih periode lain untuk melihat analisa.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    OutlinedButton(
+                      onPressed: () =>
+                          ref.read(periodFilterProvider.notifier).state =
+                              PeriodFilter.allTime,
+                      child: const Text('Tampilkan semua waktu'),
+                    ),
+                  ],
+                ),
+              ),
             );
           }
-          final topExpense =
-              (byCat.entries.toList()
+
+          final byCatExpense = <String, double>{};
+          final byCatIncome = <String, double>{};
+          TransactionModel? biggest;
+          for (final e in filtered) {
+            if (e.type == TransactionType.expense) {
+              byCatExpense.update(
+                e.category,
+                (v) => v + e.amount,
+                ifAbsent: () => e.amount,
+              );
+              if (biggest == null || e.amount > biggest.amount) biggest = e;
+            } else {
+              byCatIncome.update(
+                e.category,
+                (v) => v + e.amount,
+                ifAbsent: () => e.amount,
+              );
+            }
+          }
+          List<MapEntry<String, double>> topOf(Map<String, double> source) =>
+              (source.entries.toList()
                     ..sort((a, b) => b.value.compareTo(a.value)))
                   .take(5)
                   .toList();
+          final topExpense = topOf(byCatExpense);
+          final topIncome = topOf(byCatIncome);
 
-          TransactionModel? biggest;
-          for (final e in filtered) {
-            if (e.type != TransactionType.expense) continue;
-            if (biggest == null || e.amount > biggest.amount) biggest = e;
-          }
-
+          // Rata-rata: harian untuk periode berbatas, bulanan untuk
+          // "Semua waktu" — penyebut tidak pernah nol.
           final now = DateTime.now();
-          final String averageLabel;
-          final double averageValue;
-          if (selectedMonth != null) {
-            final isCurrentMonth =
-                selectedMonth.year == now.year &&
-                selectedMonth.month == now.month;
-            final days = isCurrentMonth
-                ? now.day
-                : DateTime(selectedMonth.year, selectedMonth.month + 1, 0).day;
-            averageLabel = 'Rata-rata belanja harian';
-            averageValue = days > 0 ? expense / days : 0;
+          final bool useDailyBasis = period != PeriodFilter.allTime;
+          final double divisor;
+          final String unitLabel;
+          if (useDailyBasis) {
+            divisor = periodRange.elapsedDayCount(now).toDouble();
+            unitLabel = 'harian';
           } else {
-            final monthsWithData = months.length;
-            averageLabel = 'Rata-rata belanja bulanan';
-            averageValue = monthsWithData > 0 ? expense / monthsWithData : 0;
+            final months = tx
+                .map((e) => DateTime(e.date.year, e.date.month))
+                .toSet()
+                .length;
+            divisor = months > 0 ? months.toDouble() : 1;
+            unitLabel = 'bulanan';
           }
+          final avgIncome = income / divisor;
+          final avgExpense = expense / divisor;
 
-          double? trend;
-          if (selectedMonth != null) {
-            final prevStart = DateTime(
-              selectedMonth.year,
-              selectedMonth.month - 1,
+          // Tren vs periode sebelumnya (null untuk "Semua waktu").
+          final previousRange = resolvePreviousRange(period, now: now);
+          double? incomeTrend;
+          double? expenseTrend;
+          if (previousRange != null) {
+            final previous = filterAndSummarize(
+              tx,
+              range: previousRange,
+            ).summary;
+            incomeTrend = growthRate(
+              current: income,
+              previous: previous.income,
             );
-            final prevExpense = _sum(
-              tx.where(
-                (e) =>
-                    e.date.year == prevStart.year &&
-                    e.date.month == prevStart.month,
-              ),
-              TransactionType.expense,
+            expenseTrend = growthRate(
+              current: expense,
+              previous: previous.expense,
             );
-            if (prevExpense > 0) {
-              trend = (expense - prevExpense) / prevExpense;
-            }
           }
+          final buckets = buildTrendBuckets(tx, periodRange, now: now);
 
           final tips = _buildTips(
             income: income,
             expense: expense,
             expenseRatio: expenseRatio,
             topExpense: topExpense,
-            trend: trend,
+            expenseTrend: expenseTrend,
             transactionCount: filtered.length,
           );
 
           return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+            padding: const EdgeInsets.fromLTRB(0, 8, 0, 32),
             children: [
-              _MonthFilterBar(
-                months: monthList,
-                selected: selectedMonth,
-                localeReady: localeReady,
+              PeriodFilterBar(
+                selected: period,
                 onSelected: (value) =>
-                    ref.read(insightMonthFilterProvider.notifier).state = value,
+                    ref.read(periodFilterProvider.notifier).state = value,
               ),
               const SizedBox(height: 12),
-              _ExpenseRatioCard(
-                income: income,
-                expense: expense,
-                ratio: expenseRatio,
-                balance: balance,
-                currency: _currency,
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: _ExpenseRatioCard(
+                  income: income,
+                  expense: expense,
+                  ratio: expenseRatio,
+                  balance: balance,
+                  currency: _currency,
+                ),
               ),
               const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: _MiniStat(
-                      label: 'Pemasukan',
-                      value: 'Rp${_currency.format(income)}',
-                      icon: Icons.arrow_downward,
-                      color: Colors.green.shade700,
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _MiniStat(
+                        label: 'Pemasukan',
+                        value: 'Rp${_currency.format(income)}',
+                        icon: Icons.arrow_downward,
+                        color: Colors.green.shade700,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _MiniStat(
-                      label: 'Pengeluaran',
-                      value: 'Rp${_currency.format(expense)}',
-                      icon: Icons.arrow_upward,
-                      color: Colors.red.shade700,
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _MiniStat(
+                        label: 'Pengeluaran',
+                        value: 'Rp${_currency.format(expense)}',
+                        icon: Icons.arrow_upward,
+                        color: Colors.red.shade700,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
               const SizedBox(height: 12),
-              _MiniStat(
-                label: averageLabel,
-                value: 'Rp${_currency.format(averageValue)}',
-                icon: Icons.calendar_today_outlined,
-                color: theme.colorScheme.primary,
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: _MiniStat(
+                  label: 'Selisih pemasukan − pengeluaran',
+                  value:
+                      '${balance >= 0 ? '+' : '-'} '
+                      'Rp${_currency.format(balance.abs())}',
+                  icon: Icons.swap_vert_rounded,
+                  color: balance >= 0
+                      ? Colors.green.shade700
+                      : Colors.red.shade700,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _MiniStat(
+                        label: 'Rata-rata pemasukan $unitLabel',
+                        value: 'Rp${_currency.format(avgIncome)}',
+                        icon: Icons.arrow_downward,
+                        color: Colors.green.shade700,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _MiniStat(
+                        label: 'Rata-rata pengeluaran $unitLabel',
+                        value: 'Rp${_currency.format(avgExpense)}',
+                        icon: Icons.arrow_upward,
+                        color: Colors.red.shade700,
+                      ),
+                    ),
+                  ],
+                ),
               ),
               if (biggest != null) ...[
                 const SizedBox(height: 12),
-                _MiniStat(
-                  label: 'Pengeluaran terbesar',
-                  value:
-                      'Rp${_currency.format(biggest.amount)} • ${biggest.category}',
-                  icon: Icons.flag_outlined,
-                  color: Colors.orange.shade800,
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: _MiniStat(
+                    label: 'Pengeluaran terbesar',
+                    value:
+                        'Rp${_currency.format(biggest.amount)} • '
+                        '${biggest.category}',
+                    icon: Icons.flag_outlined,
+                    color: Colors.orange.shade800,
+                  ),
                 ),
               ],
               const SizedBox(height: 20),
-              Text(
-                'Kategori teratas',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 8),
-              if (topExpense.isEmpty)
-                Text(
-                  'Belum ada pengeluaran pada periode ini.',
-                  style: theme.textTheme.bodySmall,
-                )
-              else
-                for (final entry in topExpense)
-                  _CategoryBar(
-                    category: entry.key,
-                    amount: entry.value,
-                    share: expense > 0 ? entry.value / expense : 0,
-                    currency: _currency,
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Text(
+                  'Tren',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
                   ),
-              const SizedBox(height: 20),
-              Text(
-                'Saran & insight',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
                 ),
               ),
               const SizedBox(height: 8),
-              if (tips.isEmpty)
-                Text(
-                  'Belum ada data pada periode ini.',
-                  style: theme.textTheme.bodySmall,
-                )
-              else
-                for (final tip in tips) _TipCard(tip: tip),
+              if (previousRange != null) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: _TrendCompareCard(
+                    incomeTrend: incomeTrend,
+                    expenseTrend: expenseTrend,
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: _TrendChart(buckets: buckets),
+              ),
+              const SizedBox(height: 20),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Text(
+                  'Kategori pengeluaran teratas',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: topExpense.isEmpty
+                    ? Text(
+                        'Belum ada pengeluaran pada periode ini.',
+                        style: theme.textTheme.bodySmall,
+                      )
+                    : Column(
+                        children: [
+                          for (final entry in topExpense)
+                            _CategoryBar(
+                              category: entry.key,
+                              amount: entry.value,
+                              share: expense > 0 ? entry.value / expense : 0,
+                              currency: _currency,
+                            ),
+                        ],
+                      ),
+              ),
+              if (topIncome.isNotEmpty) ...[
+                const SizedBox(height: 20),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Text(
+                    'Kategori pemasukan teratas',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Column(
+                    children: [
+                      for (final entry in topIncome)
+                        _CategoryBar(
+                          category: entry.key,
+                          amount: entry.value,
+                          share: income > 0 ? entry.value / income : 0,
+                          currency: _currency,
+                          color: Colors.green.shade700,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 4),
+              DebtSummaryCard(
+                currencyFormat: _currency,
+                onOpen: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const DebtListPage()),
+                ),
+                onRetry: () {
+                  ref.invalidate(debtListProvider);
+                  ref.invalidate(debtPaymentListProvider);
+                },
+              ),
+              const SizedBox(height: 16),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Text(
+                  'Saran & insight',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: tips.isEmpty
+                    ? Text(
+                        'Belum ada data pada periode ini.',
+                        style: theme.textTheme.bodySmall,
+                      )
+                    : Column(
+                        children: [for (final tip in tips) _TipCard(tip: tip)],
+                      ),
+              ),
             ],
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Error: $e')),
+        error: (e, _) => Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Gagal memuat data: $e', textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              OutlinedButton(
+                onPressed: () => ref.invalidate(transactionListProvider),
+                child: const Text('Coba lagi'),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -397,106 +567,6 @@ class _Tip {
 
   final IconData icon;
   final String text;
-}
-
-class _MonthFilterBar extends StatelessWidget {
-  const _MonthFilterBar({
-    required this.months,
-    required this.selected,
-    required this.localeReady,
-    required this.onSelected,
-  });
-
-  final List<DateTime> months;
-  final DateTime? selected;
-  final bool localeReady;
-  final ValueChanged<DateTime?> onSelected;
-
-  String _label(DateTime month) {
-    if (localeReady) {
-      return DateFormat('MMM yyyy', 'id_ID').format(month);
-    }
-    const names = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'Mei',
-      'Jun',
-      'Jul',
-      'Agu',
-      'Sep',
-      'Okt',
-      'Nov',
-      'Des',
-    ];
-    return '${names[month.month - 1]} ${month.year}';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return SizedBox(
-      height: 44,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: months.length + 1,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
-          if (index == 0) {
-            final active = selected == null;
-            return FilterChip(
-              label: const Text('Semua bulan'),
-              avatar: Icon(
-                Icons.calendar_month_rounded,
-                size: 16,
-                color: active
-                    ? theme.colorScheme.onPrimary
-                    : theme.colorScheme.primary,
-              ),
-              selected: active,
-              showCheckmark: false,
-              onSelected: (_) => onSelected(null),
-              selectedColor: theme.colorScheme.primary,
-              labelStyle: TextStyle(
-                color: active
-                    ? theme.colorScheme.onPrimary
-                    : theme.colorScheme.onSurface,
-                fontWeight: FontWeight.w600,
-                fontSize: 12,
-              ),
-            );
-          }
-          final month = months[index - 1];
-          final active =
-              selected != null &&
-              selected!.year == month.year &&
-              selected!.month == month.month;
-          return FilterChip(
-            label: Text(_label(month)),
-            avatar: Icon(
-              Icons.event_rounded,
-              size: 16,
-              color: active
-                  ? theme.colorScheme.onPrimary
-                  : theme.colorScheme.primary,
-            ),
-            selected: active,
-            showCheckmark: false,
-            onSelected: (_) => onSelected(active ? null : month),
-            selectedColor: theme.colorScheme.primary,
-            labelStyle: TextStyle(
-              color: active
-                  ? theme.colorScheme.onPrimary
-                  : theme.colorScheme.onSurface,
-              fontWeight: FontWeight.w600,
-              fontSize: 12,
-            ),
-          );
-        },
-      ),
-    );
-  }
 }
 
 class _ExpenseRatioCard extends StatelessWidget {
@@ -671,6 +741,8 @@ class _MiniStat extends StatelessWidget {
                   style: theme.textTheme.bodyMedium?.copyWith(
                     fontWeight: FontWeight.bold,
                   ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),
@@ -681,22 +753,278 @@ class _MiniStat extends StatelessWidget {
   }
 }
 
+/// Perbandingan pemasukan/pengeluaran terhadap periode sebelumnya.
+class _TrendCompareCard extends StatelessWidget {
+  const _TrendCompareCard({
+    required this.incomeTrend,
+    required this.expenseTrend,
+  });
+
+  final double? incomeTrend;
+  final double? expenseTrend;
+
+  Widget _row(BuildContext context, String label, double? trend, Color color) {
+    final theme = Theme.of(context);
+    final String chip;
+    if (trend == null) {
+      chip = '—';
+    } else {
+      final pct = (trend * 100).toStringAsFixed(0);
+      chip = trend >= 0 ? '↑ $pct%' : '↓ ${(-trend * 100).toStringAsFixed(0)}%';
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Icon(
+            trend == null
+                ? Icons.remove_rounded
+                : trend >= 0
+                ? Icons.trending_up_rounded
+                : Icons.trending_down_rounded,
+            size: 16,
+            color: trend == null ? theme.colorScheme.outline : color,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              label,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: (trend == null ? theme.colorScheme.outlineVariant : color)
+                  .withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              chip,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontWeight: FontWeight.bold,
+                color: trend == null
+                    ? theme.colorScheme.onSurfaceVariant
+                    : color,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Dibanding periode sebelumnya',
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 4),
+          _row(context, 'Pemasukan', incomeTrend, Colors.green.shade700),
+          _row(context, 'Pengeluaran', expenseTrend, Colors.red.shade700),
+        ],
+      ),
+    );
+  }
+}
+
+/// Grafik batang sederhana (tanpa library baru): dua batang per bucket —
+/// pemasukan (hijau) dan pengeluaran (merah).
+class _TrendChart extends StatelessWidget {
+  const _TrendChart({required this.buckets});
+
+  final List<TrendBucket> buckets;
+
+  static const _chartHeight = 96.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    var max = 0.0;
+    for (final bucket in buckets) {
+      if (bucket.income > max) max = bucket.income;
+      if (bucket.expense > max) max = bucket.expense;
+    }
+    if (max <= 0) {
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
+          ),
+        ),
+        child: Text(
+          'Belum ada pemasukan/pengeluaran pada periode ini.',
+          style: theme.textTheme.bodySmall,
+        ),
+      );
+    }
+
+    double heightOf(double value) {
+      if (value <= 0) return 0;
+      final h = (value / max) * _chartHeight;
+      return h < 2 ? 2 : h;
+    }
+
+    final showEveryLabel = buckets.length <= 16;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              _LegendDot(color: Colors.green.shade700, label: 'Masuk'),
+              const SizedBox(width: 14),
+              _LegendDot(color: Colors.red.shade700, label: 'Keluar'),
+              const Spacer(),
+              Text(
+                '${buckets.length} bucket',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontSize: 11,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: _chartHeight + 20,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                for (var i = 0; i < buckets.length; i++)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Container(
+                                width: 5,
+                                height: heightOf(buckets[i].income),
+                                decoration: BoxDecoration(
+                                  color: Colors.green.shade700,
+                                  borderRadius: BorderRadius.circular(3),
+                                ),
+                              ),
+                              const SizedBox(width: 2),
+                              Container(
+                                width: 5,
+                                height: heightOf(buckets[i].expense),
+                                decoration: BoxDecoration(
+                                  color: Colors.red.shade700,
+                                  borderRadius: BorderRadius.circular(3),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            (showEveryLabel || i.isEven)
+                                ? buckets[i].label
+                                : '',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontSize: 9,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                            maxLines: 1,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LegendDot extends StatelessWidget {
+  const _LegendDot({required this.color, required this.label});
+
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 5),
+        Text(
+          label,
+          style: theme.textTheme.bodySmall?.copyWith(
+            fontSize: 11,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _CategoryBar extends StatelessWidget {
   const _CategoryBar({
     required this.category,
     required this.amount,
     required this.share,
     required this.currency,
+    this.color,
   });
 
   final String category;
   final double amount;
   final double share;
   final NumberFormat currency;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final barColor = color ?? theme.colorScheme.primary;
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(12),
@@ -733,9 +1061,7 @@ class _CategoryBar extends StatelessWidget {
               value: share.clamp(0.0, 1.0),
               minHeight: 6,
               backgroundColor: theme.colorScheme.surfaceContainerHighest,
-              valueColor: AlwaysStoppedAnimation<Color>(
-                theme.colorScheme.primary,
-              ),
+              valueColor: AlwaysStoppedAnimation<Color>(barColor),
             ),
           ),
         ],

@@ -8,7 +8,105 @@ Status pengembangan DuitKu per milestone.
 | M1 — Multi-Wallet Foundation                                             | Selesai       | 2026-12-03 |
 | M2 — Integrasi Transaksi & Transfer Antar-Dompet                         | Selesai       | 2026-12-03 |
 | M3 — Debt & Receivable Foundation                                        | Selesai       | 2026-12-03 |
-| M4 — Sistem Pembayaran Utang & Piutang                                   | **Selesai**   | 2026-12-06 |
+| M4 — Sistem Pembayaran Utang & Piutang                                   | Selesai       | 2026-12-06 |
+| M5 — Dashboard & Insight Integration                                     | **Selesai**   | 2026-12-06 |
+
+## M5 — Dashboard & Insight Integration
+
+### Audit awal M5
+
+Diverifikasi sebelum coding: 132 test lulus, `flutter analyze` bersih.
+Temuan: kartu "Total saldo" Dashboard menampilkan selisih
+income−expense (bukan saldo dompet), Dashboard tanpa filter periode, Analisa
+memakai filter bulan berjalan sendiri (berbeda dari Dashboard), rata-rata
+hanya pengeluaran, tanpa kategori pemasukan, tren hanya dibanding bulan
+sebelumnya, dan tidak ada grafik.
+
+### Terpasang
+
+- **Filter periode bersama (ADR-016)**: `PeriodFilter` + `PeriodRange`
+  `[start, end)` + `resolvePeriodRange`/`resolvePreviousRange`/
+  `elapsedDayCount` murni di `lib/core/utils/period_filter.dart`;
+  `PeriodFilterBar` (chip 5 preset) di `lib/core/widgets/period_filter_bar.dart`;
+  `periodFilterProvider` (default `allTime`) di
+  `lib/features/transaction/presentation/providers/period_filter_provider.dart`.
+  Dipakai identik oleh Dashboard dan Analisa.
+- **Domain statistik murni** (`lib/features/transaction/domain/
+  transaction_summary.dart`): `filterAndSummarize(transactions, {range,
+  category})` — satu pemindaian untuk daftar + `TransactionSummary`
+  (income/expense/net/count); `TrendBucket`/`buildTrendBuckets` (harian ≤ 45
+  hari, bulanan maks 12 — bulan berdata saja); `growthRate` (null bila
+  periode sebelumnya ≤ 0).
+- **Dashboard (`transaction_history_page.dart`)**:
+  - kartu saldo baru: **Total saldo** = `calculateTotalWalletBalance` atas
+    seluruh dompet termasuk arsip (bukan income−expense); Masuk/Keluar =
+    `filterAndSummarize` per periode + kategori; baris "Selisih • periode";
+    loading/error `walletBalancesProvider` tanpa angka placeholder;
+  - **`DebtSummaryCard`** (widget bersama, `debtSummaryProvider`) — sisa
+    utang/piutang setelah pembayaran + jumlah catatan belum lunas;
+  - **`_WalletSummaryCard`** — daftar dompet **aktif** (maks 5 + "lihat
+    lainnya"), total seluruh dompet, caption arsip bila ada saldo arsip;
+  - empty state per periode ("Tidak ada transaksi pada periode …" + tombol
+    "Tampilkan semua waktu") terpisah dari empty state total ("Belum ada
+    transaksi").
+- **Analisa (`insight_page.dart`)**: filter periode sama (menggantikan
+  `insightMonthFilterProvider` yang dihapus); rasio pengeluaran aman
+  (`income = 0` → "—", tanpa NaN/Infinity); kartu Masuk/Keluar/Selisih;
+  rata-rata harian (periode berbatas) & bulanan (`allTime`); pengeluaran
+  terbesar; kategori **pengeluaran dan pemasukan** teratas; kartu tren
+  "Dibanding periode sebelumnya" (periode berbatas saja); grafik batang
+  custom `_TrendChart` (tanpa library baru); `DebtSummaryCard`; tips memakai
+  tren periode sebelumnya; empty state per periode + tombol "Tampilkan
+  semua waktu".
+- **`DebtSummary`** bertambah `unpaidDebtCount`/`unpaidReceivableCount`
+  (+getter `unpaidCount`, `totalRemaining`) — dihitung `summarizeDebts`
+  (sisa > 0 pada catatan aktif).
+
+### Test
+
+`flutter test -j 1` → **174 lulus** (132 dari M0–M4 + 42 baru di M5).
+
+- `test/period_filter_test.dart` — 12 test: label chip, batas hari 5 preset
+  (termasuk lintas tahun/bulan panjang), `elapsedDayCount`, `resolvePreviousRange`
+  (kemarin/7 hari/bulan lalu/2 bulan lalu/`allTime` → null).
+- `test/transaction_summary_test.dart` — 13 test (11 baru): `filterAndSummarize`
+  (jumlah, filter periode, kategori case-insensitive, gabungan, data kosong →
+  nol), `growthRate` (nol → null, persentase benar), `buildTrendBuckets`
+  (harian, bulanan maks 12 + data historis tetap tampil, hanya
+  income/expense), `summarizeDebts` (sisa + jumlah belum lunas setelah
+  pembayaran, tanpa pembayaran).
+- `test/dashboard_page_test.dart` — 11 widget test (baru): total saldo =
+  Σ seluruh dompet termasuk arsip; ringkasan dompet menyembunyikan arsip;
+  transfer tak mengubah total & tak masuk Masuk/Keluar; pembayaran utang ≠
+  pengeluaran / piutang ≠ pemasukan + dampak saldo linked; sisa utang/piutang
+  setelah pembayaran + jumlah belum lunas; filter Hari ini/Bulan lalu/Bulan
+  ini/Semua waktu; "7 hari terakhir" mengecualikan transaksi lama; empty
+  state total; empty state periode + tombol kembali; data historis 2020
+  terbaca; saldo gagal dimuat → error tanpa angka palsu.
+- `test/widget_test.dart` (Analisa) — 7 widget test (rewrite): ringkasan
+  default `allTime` + rasio 20% + seksi kategori/tren/saran; filter periode
+  mengubah angka; rasio aman saat pemasukan nol (tanpa NaN/Infinity); empty
+  state total; empty state periode + tombol; kartu tren tampil untuk periode
+  berbatas & sembunyi untuk `allTime`; ringkasan utang sisa setelah pembayaran.
+- `test/wallet_balance_test.dart` — +1 test: total saldo ikut menghitung
+  dompet arsip.
+
+### Belum dikerjakan (batas M5)
+
+- Integrasi Google Sheets (per-dompet/per-transfer/per-pembayaran) — M6.
+- Anggaran (budget), notifikasi, multi-currency.
+- Library grafik pihak ketiga (grafik batang custom memadai untuk M5).
+
+### Technical debt (menyusul M5)
+
+- `pubspec.yaml` version `1.0.0+1` sedangkan UI Profil menampilkan `v1.3.0`.
+- `README.md` masih menyimpan blok catatan lama di akhir file.
+- Baris `// ignore_for_file: experimental_member_use` di tiap `*.g.dart`
+  harus ditambahkan ulang setiap `build_runner`.
+- Belum ada widget test untuk halaman **form** transfer & form catatan
+  utang/piutang (form pembayaran sudah punya widget test).
+- `insightMonthFilterProvider` dihapus — pastikan tidak ada referensi lama
+  tersisa bila menambah fitur serupa.
 
 ## M4 — Sistem Pembayaran Utang & Piutang
 

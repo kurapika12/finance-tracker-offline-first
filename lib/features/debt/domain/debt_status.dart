@@ -61,16 +61,31 @@ class DebtSummary {
   const DebtSummary({
     required this.activeDebtCount,
     required this.activeReceivableCount,
+    required this.unpaidDebtCount,
+    required this.unpaidReceivableCount,
     required this.totalDebtRemaining,
     required this.totalReceivableRemaining,
   });
 
   final int activeDebtCount;
   final int activeReceivableCount;
+
+  /// Catatan utang aktif yang **belum lunas** (sisa > 0).
+  final int unpaidDebtCount;
+
+  /// Catatan piutang aktif yang **belum lunas** (sisa > 0).
+  final int unpaidReceivableCount;
+
   final double totalDebtRemaining;
   final double totalReceivableRemaining;
 
   int get activeCount => activeDebtCount + activeReceivableCount;
+
+  /// Jumlah catatan aktif (utang + piutang) yang belum lunas.
+  int get unpaidCount => unpaidDebtCount + unpaidReceivableCount;
+
+  /// Total sisa kewajiban seluruh catatan aktif (utang + piutang).
+  double get totalRemaining => totalDebtRemaining + totalReceivableRemaining;
 }
 
 /// Ringkasan catatan **aktif** (belum diarsipkan).
@@ -79,12 +94,17 @@ class DebtSummary {
 /// `paidTotals` (hasil [buildPaidTotals]); tanpa map → dianggap belum ada
 /// pembayaran. Arsip tidak ikut dihitung sebagai aktif, tapi tetap
 /// tersimpan di daftar riwayat arsip.
+///
+/// Dipakai bersama oleh halaman Utang & Piutang, Dashboard, dan Analisa —
+/// satu perhitungan untuk semua tampilan (ADR-017).
 DebtSummary summarizeDebts(
   Iterable<DebtRecord> records, [
   Map<String, double> paidTotals = const {},
 ]) {
   var debtCount = 0;
   var receivableCount = 0;
+  var unpaidDebtCount = 0;
+  var unpaidReceivableCount = 0;
   var debtRemaining = 0.0;
   var receivableRemaining = 0.0;
 
@@ -97,15 +117,19 @@ DebtSummary summarizeDebts(
     if (record.type == DebtType.debt) {
       debtCount++;
       debtRemaining += remaining;
+      if (remaining > 0) unpaidDebtCount++;
     } else {
       receivableCount++;
       receivableRemaining += remaining;
+      if (remaining > 0) unpaidReceivableCount++;
     }
   }
 
   return DebtSummary(
     activeDebtCount: debtCount,
     activeReceivableCount: receivableCount,
+    unpaidDebtCount: unpaidDebtCount,
+    unpaidReceivableCount: unpaidReceivableCount,
     totalDebtRemaining: debtRemaining,
     totalReceivableRemaining: receivableRemaining,
   );

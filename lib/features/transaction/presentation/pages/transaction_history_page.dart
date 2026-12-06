@@ -6,12 +6,22 @@ import '../../../../core/preferences/balance_visibility_provider.dart';
 import '../../../../core/utils/app_toast.dart';
 import '../../../../core/utils/greeting.dart';
 import '../../../../core/utils/locale_provider.dart';
+import '../../../../core/utils/period_filter.dart';
+import '../../../../core/widgets/period_filter_bar.dart';
+import '../../../debt/presentation/pages/debt_list_page.dart';
+import '../../../debt/presentation/providers/debt_list_provider.dart';
+import '../../../debt/presentation/providers/debt_payment_list_provider.dart';
+import '../../../debt/presentation/widgets/debt_summary_card.dart';
 import '../../../profile/presentation/providers/user_provider.dart';
 import '../../../transfer/presentation/pages/transfer_list_page.dart';
+import '../../../wallet/domain/wallet_balance.dart';
 import '../../../wallet/presentation/pages/wallet_list_page.dart';
+import '../../../wallet/presentation/providers/wallet_balances_provider.dart';
 import '../../../wallet/presentation/providers/wallet_list_provider.dart';
 import '../../data/models/transaction_model.dart';
+import '../../domain/transaction_summary.dart';
 import '../providers/sync_status_provider.dart';
+import '../providers/period_filter_provider.dart';
 import '../providers/transaction_filter_provider.dart';
 import '../providers/transaction_list_provider.dart';
 import 'add_transaction_page.dart';
@@ -22,20 +32,6 @@ class TransactionHistoryPage extends ConsumerWidget {
   final VoidCallback? onProfileTap;
 
   static final _currencyFormat = NumberFormat.decimalPattern('id_ID');
-
-  double _calculateBalance(List<TransactionModel> transactions) {
-    return transactions.fold<double>(
-      0,
-      (sum, t) =>
-          sum + (t.type == TransactionType.income ? t.amount : -t.amount),
-    );
-  }
-
-  double _sumByType(List<TransactionModel> transactions, TransactionType type) {
-    return transactions
-        .where((t) => t.type == type)
-        .fold<double>(0, (sum, t) => sum + t.amount);
-  }
 
   IconData _categoryIcon(String category) {
     switch (category.toLowerCase()) {
@@ -193,6 +189,9 @@ class TransactionHistoryPage extends ConsumerWidget {
     final isOnlineAsync = ref.watch(isOnlineProvider);
     final nameAsync = ref.watch(userNameProvider);
     final selectedCategory = ref.watch(selectedCategoryFilterProvider);
+    final period = ref.watch(periodFilterProvider);
+    final periodRange = resolvePeriodRange(period);
+    final balancesAsync = ref.watch(walletBalancesProvider);
     final syncStatus = ref.watch(syncStatusProvider).valueOrNull;
     final isSyncing = syncStatus?.isSyncing ?? false;
     final lastSyncAt = syncStatus?.lastSyncAt;
@@ -235,25 +234,33 @@ class TransactionHistoryPage extends ConsumerWidget {
                     .where((t) => t.syncStatus != SyncStatus.synced)
                     .length;
 
-                // Daftar kategori unik untuk chip filter.
+                // Filter periode (berlaku untuk statistik + daftar), lalu
+                // ringkas income/expense dalam satu pemindaian — transfer,
+                // utang/piutang, dan pembayaran tidak ikut (hanya
+                // TransactionModel yang masuk, lihat ADR-017).
+                final periodData = filterAndSummarize(
+                  transactions,
+                  range: periodRange,
+                );
+
+                // Daftar kategori unik untuk chip filter (dari transaksi
+                // pada periode yang sedang dipilih).
                 final categories =
-                    transactions.map((t) => t.category).toSet().toList()..sort(
-                      (a, b) => a.toLowerCase().compareTo(b.toLowerCase()),
-                    );
+                    periodData.transactions
+                        .map((t) => t.category)
+                        .toSet()
+                        .toList()
+                      ..sort(
+                        (a, b) => a.toLowerCase().compareTo(b.toLowerCase()),
+                      );
 
                 final filtered = selectedCategory == null
-                    ? transactions
-                    : transactions
-                          .where(
-                            (t) =>
-                                t.category.toLowerCase() ==
-                                selectedCategory.toLowerCase(),
-                          )
-                          .toList();
-
-                final balance = _calculateBalance(filtered);
-                final income = _sumByType(filtered, TransactionType.income);
-                final expense = _sumByType(filtered, TransactionType.expense);
+                    ? periodData
+                    : filterAndSummarize(
+                        periodData.transactions,
+                        category: selectedCategory,
+                      );
+                final summary = filtered.summary;
 
                 // Header daftar + kartu saldo tetap satu kotak; tile transaksi
                 // dibangun lazy oleh SliverList (bukan shrinkWrap) supaya
@@ -264,10 +271,23 @@ class TransactionHistoryPage extends ConsumerWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                            child: PeriodFilterBar(
+                              selected: period,
+                              onSelected: (value) =>
+                                  ref
+                                          .read(periodFilterProvider.notifier)
+                                          .state =
+                                      value,
+                            ),
+                          ),
                           _BalanceCard(
-                            balance: balance,
-                            income: income,
-                            expense: expense,
+                            balancesAsync: balancesAsync,
+                            income: summary.income,
+                            expense: summary.expense,
+                            periodLabel: period.label,
+                            categoryLabel: selectedCategory,
                             currencyFormat: _currencyFormat,
                             onWalletTap: () => Navigator.push(
                               context,
@@ -281,6 +301,8 @@ class TransactionHistoryPage extends ConsumerWidget {
                                 builder: (_) => const TransferListPage(),
                               ),
                             ),
+                            onBalancesRetry: () =>
+                                ref.invalidate(walletBalancesProvider),
                           ),
                           if (!isOnline) const _OfflineStrip(),
                           if (pendingCount > 0)
@@ -290,6 +312,31 @@ class TransactionHistoryPage extends ConsumerWidget {
                                   .read(transactionListProvider.notifier)
                                   .retryPending(),
                             ),
+                          DebtSummaryCard(
+                            currencyFormat: _currencyFormat,
+                            onOpen: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const DebtListPage(),
+                              ),
+                            ),
+                            onRetry: () {
+                              ref.invalidate(debtListProvider);
+                              ref.invalidate(debtPaymentListProvider);
+                            },
+                          ),
+                          _WalletSummaryCard(
+                            balancesAsync: balancesAsync,
+                            currencyFormat: _currencyFormat,
+                            onOpen: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const WalletListPage(),
+                              ),
+                            ),
+                            onRetry: () =>
+                                ref.invalidate(walletBalancesProvider),
+                          ),
                           Padding(
                             padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
                             child: Row(
@@ -313,7 +360,7 @@ class TransactionHistoryPage extends ConsumerWidget {
                                     borderRadius: BorderRadius.circular(20),
                                   ),
                                   child: Text(
-                                    '${filtered.length}',
+                                    '${summary.count}',
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.bold,
@@ -344,11 +391,27 @@ class TransactionHistoryPage extends ConsumerWidget {
                     ),
                     if (transactions.isEmpty)
                       const SliverToBoxAdapter(child: _EmptyState())
-                    else if (filtered.isEmpty)
+                    else if (periodData.transactions.isEmpty)
                       SliverToBoxAdapter(
                         child: _NoFilterResult(
-                          category: selectedCategory ?? '',
-                          onReset: () =>
+                          message:
+                              'Tidak ada transaksi pada periode '
+                              '"${period.label}".',
+                          actionLabel: 'Tampilkan semua waktu',
+                          onAction: () =>
+                              ref.read(periodFilterProvider.notifier).state =
+                                  PeriodFilter.allTime,
+                        ),
+                      )
+                    else if (filtered.transactions.isEmpty)
+                      SliverToBoxAdapter(
+                        child: _NoFilterResult(
+                          message:
+                              'Tidak ada transaksi kategori '
+                              '"$selectedCategory" pada periode '
+                              '"${period.label}".',
+                          actionLabel: 'Tampilkan semua',
+                          onAction: () =>
                               ref
                                       .read(
                                         selectedCategoryFilterProvider.notifier,
@@ -362,13 +425,16 @@ class TransactionHistoryPage extends ConsumerWidget {
                         padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
                         sliver: SliverList(
                           delegate: SliverChildBuilderDelegate(
-                            childCount: filtered.length,
+                            childCount: filtered.transactions.length,
                             (context, index) {
-                              final t = filtered[index];
+                              final t = filtered.transactions[index];
                               final isIncome = t.type == TransactionType.income;
                               return Padding(
                                 padding: EdgeInsets.only(
-                                  bottom: index == filtered.length - 1 ? 0 : 8,
+                                  bottom:
+                                      index == filtered.transactions.length - 1
+                                      ? 0
+                                      : 8,
                                 ),
                                 child: Dismissible(
                                   key: Key(t.uuid),
@@ -521,10 +587,15 @@ class _CategoryFilterBar extends StatelessWidget {
 }
 
 class _NoFilterResult extends StatelessWidget {
-  const _NoFilterResult({required this.category, required this.onReset});
+  const _NoFilterResult({
+    required this.message,
+    required this.actionLabel,
+    required this.onAction,
+  });
 
-  final String category;
-  final VoidCallback onReset;
+  final String message;
+  final String actionLabel;
+  final VoidCallback onAction;
 
   @override
   Widget build(BuildContext context) {
@@ -541,17 +612,14 @@ class _NoFilterResult extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Text(
-            'Tidak ada transaksi "$category"',
+            message,
             style: theme.textTheme.titleSmall?.copyWith(
               fontWeight: FontWeight.bold,
             ),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 12),
-          OutlinedButton(
-            onPressed: onReset,
-            child: const Text('Tampilkan semua'),
-          ),
+          OutlinedButton(onPressed: onAction, child: Text(actionLabel)),
         ],
       ),
     );
@@ -752,25 +820,39 @@ class _Header extends StatelessWidget {
 
 class _BalanceCard extends ConsumerWidget {
   const _BalanceCard({
-    required this.balance,
+    required this.balancesAsync,
     required this.income,
     required this.expense,
+    required this.periodLabel,
+    required this.categoryLabel,
     required this.currencyFormat,
     required this.onWalletTap,
     required this.onTransferTap,
+    required this.onBalancesRetry,
   });
 
-  final double balance;
+  /// Saldo seluruh dompet (termasuk arsip) — sumber angka "Total saldo".
+  final AsyncValue<List<WalletBalance>> balancesAsync;
+
+  /// Pemasukan/pengeluaran pada periode (+ kategori) yang sedang dipilih.
   final double income;
   final double expense;
+  final String periodLabel;
+  final String? categoryLabel;
   final NumberFormat currencyFormat;
   final VoidCallback onWalletTap;
   final VoidCallback onTransferTap;
+  final VoidCallback onBalancesRetry;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final isVisible = ref.watch(balanceVisibilityProvider).valueOrNull ?? true;
+    final net = income - expense;
+    final scopeLabel = categoryLabel == null
+        ? periodLabel
+        : '$periodLabel • $categoryLabel';
+
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
       padding: const EdgeInsets.all(20),
@@ -844,14 +926,62 @@ class _BalanceCard extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: 6),
-          Text(
-            isVisible ? 'Rp${currencyFormat.format(balance)}' : 'Rp ******',
-            style: theme.textTheme.headlineMedium?.copyWith(
-              fontWeight: FontWeight.bold,
-              color: theme.colorScheme.onSurface,
+          // Angka saldo hanya ditampilkan setelah benar-benar dihitung —
+          // tidak ada placeholder palsu saat memuat/gagal.
+          balancesAsync.when(
+            loading: () => const SizedBox(
+              height: 40,
+              child: Center(
+                child: SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2.5),
+                ),
+              ),
+            ),
+            error: (error, _) => Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.error_outline_rounded,
+                    size: 16,
+                    color: theme.colorScheme.error,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Saldo gagal dimuat.',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: onBalancesRetry,
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    child: const Text(
+                      'Coba lagi',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            data: (balances) => Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: Text(
+                isVisible
+                    ? 'Rp${currencyFormat.format(calculateTotalWalletBalance(balances))}'
+                    : 'Rp ******',
+                style: theme.textTheme.headlineMedium?.copyWith(
+                  fontWeight: FontWeight.bold,
+                  color: theme.colorScheme.onSurface,
+                ),
+              ),
             ),
           ),
-          const SizedBox(height: 16),
           Container(
             padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(
@@ -860,39 +990,324 @@ class _BalanceCard extends ConsumerWidget {
               ),
               borderRadius: BorderRadius.circular(18),
             ),
-            child: Row(
+            child: Column(
               children: [
-                Expanded(
-                  child: _FlowTile(
-                    icon: Icons.arrow_downward_rounded,
-                    label: 'Masuk',
-                    amount: income,
-                    color: Colors.green.shade700,
-                    currencyFormat: currencyFormat,
-                    isVisible: isVisible,
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _FlowTile(
+                        icon: Icons.arrow_downward_rounded,
+                        label: 'Masuk',
+                        amount: income,
+                        color: Colors.green.shade700,
+                        currencyFormat: currencyFormat,
+                        isVisible: isVisible,
+                      ),
+                    ),
+                    Container(
+                      width: 1,
+                      height: 40,
+                      color: theme.colorScheme.outlineVariant.withValues(
+                        alpha: 0.5,
+                      ),
+                    ),
+                    Expanded(
+                      child: _FlowTile(
+                        icon: Icons.arrow_upward_rounded,
+                        label: 'Keluar',
+                        amount: expense,
+                        color: Colors.red.shade700,
+                        currencyFormat: currencyFormat,
+                        isVisible: isVisible,
+                      ),
+                    ),
+                  ],
                 ),
                 Container(
-                  width: 1,
-                  height: 40,
+                  height: 1,
                   color: theme.colorScheme.outlineVariant.withValues(
                     alpha: 0.5,
                   ),
                 ),
-                Expanded(
-                  child: _FlowTile(
-                    icon: Icons.arrow_upward_rounded,
-                    label: 'Keluar',
-                    amount: expense,
-                    color: Colors.red.shade700,
-                    currencyFormat: currencyFormat,
-                    isVisible: isVisible,
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Selisih • $scopeLabel',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        isVisible
+                            ? '${net >= 0 ? '+' : '-'} '
+                                  'Rp${currencyFormat.format(net.abs())}'
+                            : 'Rp ******',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.bold,
+                          color: net >= 0
+                              ? Colors.green.shade700
+                              : Colors.red.shade700,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Kartu ringkasan dompet di Dashboard: daftar dompet **aktif** + saldo
+/// masing-masing, total seluruh dompet (termasuk arsip yang masih punya
+/// saldo), dan akses menuju halaman Dompet.
+class _WalletSummaryCard extends ConsumerWidget {
+  const _WalletSummaryCard({
+    required this.balancesAsync,
+    required this.currencyFormat,
+    required this.onOpen,
+    required this.onRetry,
+  });
+
+  final AsyncValue<List<WalletBalance>> balancesAsync;
+  final NumberFormat currencyFormat;
+  final VoidCallback onOpen;
+  final VoidCallback onRetry;
+
+  /// Batas baris dompet sebelum tautan "lihat lainnya" — menjaga dashboard
+  /// tetap ringkas.
+  static const _maxShown = 5;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final isVisible = ref.watch(balanceVisibilityProvider).valueOrNull ?? true;
+    String amount(double value) =>
+        isVisible ? 'Rp${currencyFormat.format(value)}' : 'Rp ******';
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: theme.colorScheme.shadow.withValues(alpha: 0.06),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+        child: balancesAsync.when(
+          loading: () => const Center(
+            child: Padding(
+              padding: EdgeInsets.all(8),
+              child: SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(strokeWidth: 2.5),
+              ),
+            ),
+          ),
+          error: (error, _) => Row(
+            children: [
+              Icon(
+                Icons.error_outline_rounded,
+                size: 16,
+                color: theme.colorScheme.error,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Daftar dompet gagal dimuat.',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+              TextButton(
+                onPressed: onRetry,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                child: const Text('Coba lagi', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+          data: (balances) {
+            final active = balances
+                .where((item) => !item.wallet.isArchived)
+                .toList(growable: false);
+            final total = calculateTotalWalletBalance(balances);
+            final activeTotal = calculateTotalWalletBalance(active);
+            final archivedExtra = total - activeTotal;
+            final shown = active.length > _maxShown
+                ? active.sublist(0, _maxShown)
+                : active;
+            final hiddenCount = active.length - shown.length;
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.account_balance_wallet_outlined,
+                      size: 16,
+                      color: theme.colorScheme.primary,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Ringkasan dompet',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const Spacer(),
+                    TextButton(
+                      onPressed: onOpen,
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      child: const Text(
+                        'Lihat semua',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (active.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, bottom: 4),
+                    child: Text(
+                      'Belum ada dompet aktif.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  )
+                else ...[
+                  for (final item in shown)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.primaryContainer
+                                  .withValues(alpha: 0.55),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(
+                              Icons.account_balance_wallet_outlined,
+                              size: 14,
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              item.wallet.name,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            amount(item.balance),
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (hiddenCount > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: onOpen,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Text(
+                            'Lihat $hiddenCount dompet lainnya →',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+                Container(
+                  height: 1,
+                  margin: const EdgeInsets.symmetric(vertical: 8),
+                  color: theme.colorScheme.outlineVariant.withValues(
+                    alpha: 0.5,
+                  ),
+                ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Total saldo seluruh dompet',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      amount(total),
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+                if (archivedExtra > 0.5)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      'Termasuk ${amount(archivedExtra)} dari dompet arsip.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontSize: 11,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }

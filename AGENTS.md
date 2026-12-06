@@ -39,10 +39,11 @@ jalankan ulang `build_runner` lalu `flutter analyze` + `flutter test -j 1`.
 ## Batasan milestone
 
 - Milestone **M1 (Multi-Wallet)**, **M2 (Transfer Antar-Dompet)**,
-  **M3 (Fondasi Utang & Piutang)**, dan **M4 (Sistem Pembayaran Utang &
-  Piutang)** selesai. Cicilan terjadwal, bunga/denda, PayLater, notifikasi
-  jatuh tempo, dan sync Sheets per-dompet/per-transfer/per-catatan/per-
-  pembayaran **belum** dikerjakan — jangan tambahkan tanpa instruksi eksplisit.
+  **M3 (Fondasi Utang & Piutang)**, **M4 (Sistem Pembayaran Utang &
+  Piutang)**, dan **M5 (Dashboard & Insight Integration)** selesai. Cicilan
+  terjadwal, bunga/denda, PayLater, notifikasi jatuh tempo, integrasi Google
+  Sheets per-dompet/per-transfer/per-catatan/per-pembayaran, dan anggaran
+  **belum** dikerjakan — jangan tambahkan tanpa instruksi eksplisit.
 - Transfer **bukan** pemasukan/pengeluaran: selalu koleksi terpisah
   (`TransferModel`), jangan pernah dimasukkan ke `TransactionModel`.
 - Catatan utang/piutang juga koleksi terpisah (`DebtRecord`) — **tidak**
@@ -62,6 +63,12 @@ jalankan ulang `build_runner` lalu `flutter analyze` + `flutter test -j 1`.
   pembayaran hanya lewat `debtPaymentIn`/`debtPaymentOut`.
 - Arsip catatan utang/piutang hanya menyembunyikan dari daftar aktif;
   jangan menghapus record maupun membatalkan dampak saldonya.
+- **Dashboard & Analisa (M5)**: total saldo = `calculateTotalWalletBalance`
+  (seluruh dompet termasuk arsip, bukan income−expense); Masuk/Keluar hanya
+  dari `TransactionModel` lewat `filterAndSummarize`; sisa utang/piutang hanya
+  dari `debtSummaryProvider` (`summarizeDebts` + `buildPaidTotals`). Filter
+  periode wajib memakai `periodFilterProvider` + `PeriodFilterBar` yang sama
+  di kedua halaman (ADR-016/017) — jangan membuat filter sendiri lagi.
 - Perubahan schema transaksi/transfer/utang/pembayaran harus menjaga data
   lama tetap terbaca (lihat `docs/DECISIONS.md`).
 

@@ -275,3 +275,67 @@ Dua aturan konsisten untuk melindungi riwayat:
 
 Arsip & hapus pembayaran sendiri tetap boleh — tidak ada penghapusan fisik
 catatan, dan hapus pembayaran selalu lewat konfirmasi.
+
+## ADR-016: Filter periode bersama untuk Dashboard & Analisa
+
+**Status:** diterapkan (M5)
+
+Kedua halaman memakai **satu** enum `PeriodFilter` (`today`, `last7Days`,
+`thisMonth`, `lastMonth`, `allTime`) dan **satu** resolver murni
+`resolvePeriodRange` di `lib/core/utils/period_filter.dart`, ditambah
+`PeriodFilterBar` (chip) yang sama di `lib/core/widgets/period_filter_bar.dart`
+dan state bersama `periodFilterProvider` (default `allTime`).
+
+Aturan batas:
+
+- rentang berupa interval setengah terbuka `[start, end)` dengan `end` =
+  awal hari **sesudah** hari terakhir periode — transaksi pukul 23:59 pada
+  hari terakhir tetap ikut, batas hari tidak pernah bolong;
+- semua batas dihitung dari awal hari (lokal), tanpa sisa jam/detik;
+- `resolvePreviousRange` menghasilkan rentang pembanding untuk tren
+  (`null` untuk `allTime` — tidak ada "periode sebelumnya" yang setara
+  dengan seluruh waktu).
+
+**Alasan:** sebelum M5 tiap halaman punya filter sendiri (Analisa memakai
+bulan berjalan, Dashboard tanpa filter) sehingga angka Masuk/Keluar bisa
+berbeda antar layar hanya karena periode berbeda. Satu resolver membuat
+angka identik dan mudah diuji (fungsi murni tanpa Flutter/Riverpod).
+
+**Alternatif yang ditolak:** memakai filter bulanan seperti M0 di kedua
+halaman — "Semua waktu" diperlukan agar riwayat historis lama tetap bisa
+dianalisa.
+
+## ADR-017: Sumber angka Dashboard & Analisa (total saldo, statistik, sisa utang)
+
+**Status:** diterapkan (M5)
+
+Setiap angka di Dashboard & Analisa punya **tepat satu** sumber, sehingga
+tidak mungkin ada angka "palsu" atau berbeda antar layar:
+
+1. **Total saldo** = `calculateTotalWalletBalance(walletBalancesProvider)` —
+   penjumlahan saldo **seluruh** dompet, **termasuk dompet arsip**. Bukan
+   selisih income−expense (angka lama yang menyesatkan — ADR-002: saldo awal
+   bukan pemasukan). Arsip hanya menyembunyikan dari daftar aktif; uangnya
+   tetap nyata (ADR-010). Transfer tidak mengubah total; utang/piutang &
+   pembayaran hanya lewat `debtIn/debtOut/debtPaymentIn/debtPaymentOut`.
+2. **Statistik Masuk/Keluar/Selisih** = `filterAndSummarize` di
+   `lib/features/transaction/domain/transaction_summary.dart` — **hanya**
+   `TransactionModel` (ADR-008/010/014: transfer, catatan utang/piutang, dan
+   pembayaran tidak pernah masuk). Berlaku per periode **dan** per kategori
+   yang sedang dipilih (WYSIWYG dengan daftar di bawahnya).
+3. **Sisa utang/piutang** = `summarizeDebts(records, buildPaidTotals(payments))`
+   lewat `debtSummaryProvider` — nominal awal **dikurangi** seluruh pembayaran
+   valid, arsip tidak ikut hitungan aktif. Kartu `DebtSummaryCard` dipakai di
+   Dashboard **dan** Analisa sehingga angkanya identik dengan halaman Utang &
+   Piutang.
+4. **Rasio pengeluaran** = `expense / income` **hanya bila `income > 0`**;
+   selain itu `null` → ditampilkan "—" (label "Belum ada pemasukan") — tanpa
+   `NaN`/`Infinity`. `growthRate` juga `null` bila periode sebelumnya ≤ 0.
+5. **Tren/grafik** = `buildTrendBuckets`: rentang ≤ 45 hari → bucket harian
+   (sejumlah hari pada rentang), selain itu bucket bulanan — hanya bulan yang
+   punya data, maksimal 12 terakhir, sehingga data historis tetap tampil pada
+   "Semua waktu" tanpa ratusan bucket kosong.
+
+**Alternatif yang ditolak:** menampilkan "Total saldo" sebagai
+income−expense (perilaku pra-M5) — menyesatkan karena saldo awal, saldo
+dompet arsip, dan perpindahan antar dompet tidak tercermin.
