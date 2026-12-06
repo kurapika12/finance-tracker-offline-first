@@ -7,8 +7,107 @@ Status pengembangan DuitKu per milestone.
 | M0 — Fondasi (dashboard, CRUD transaksi, analisa, profil, sync dua arah) | Selesai       | 2026-11    |
 | M1 — Multi-Wallet Foundation                                             | Selesai       | 2026-12-03 |
 | M2 — Integrasi Transaksi & Transfer Antar-Dompet                         | Selesai       | 2026-12-03 |
-| M3 — Debt & Receivable Foundation                                        | **Selesai**   | 2026-12-03 |
-| M4 — Pembayaran utang/piutang (belum dikerjakan)                         | Belum dimulai | —          |
+| M3 — Debt & Receivable Foundation                                        | Selesai       | 2026-12-03 |
+| M4 — Sistem Pembayaran Utang & Piutang                                   | **Selesai**   | 2026-12-06 |
+
+## M4 — Sistem Pembayaran Utang & Piutang
+
+### Audit awal M4
+
+Diverifikasi sebelum coding: tree bersih, 92 test lulus, `flutter analyze`
+bersih, formula saldo M3 (`debtIn`/`debtOut`) dan status turunan
+(`computeDebtStatus(paidAmount)`) memang disiapkan untuk menerima data
+pembayaran — tidak ada perubahan schema lama yang diperlukan (Isar menangani
+koleksi baru secara aditif).
+
+### Terpasang
+
+- **Model `DebtPayment`** (`lib/features/debt/data/models/`): uuid unik,
+  `debtRecordUuid` (relasi ke `DebtRecord.uuid` — UUID stabil), `amount`
+  (> 0), `date`, `mode` (`linkedWallet`/`unlinkedWallet`, **independen** dari
+  mode catatan awal), `walletUuid?` (wajib terisi saat linked, wajib null
+  saat unlinked), `note?`, createdAt/updatedAt. Koleksi terpisah —
+  pembayaran **bukan** `TransactionModel`/`TransferModel` (ADR-014).
+- **Domain murni**:
+  - `debt_payment_validation.dart` — aturan: nominal > 0; Σ pembayaran ≤
+    nominal awal; catatan lunas & terarsip tidak menerima pembayaran; mode
+    linked wajib dompet aktif, unlinked wajib `walletUuid = null`;
+    `paymentWalletLabelFor` (utang → "Dompet sumber", piutang → "Dompet
+    tujuan penerimaan"); exception `DebtPaymentException`.
+  - `debt_payment_repository.dart` — abstraksi akses data pembayaran.
+  - `debt_status.dart` — bertambah `buildPaidTotals` (Σ per catatan, O(n));
+    `summarizeDebts(records, paidTotals)` kini menghitung sisa dari total
+    pembayaran.
+- **Repository atomik** (`DebtPaymentRepositoryImpl`): setiap operasi dalam
+  **satu `writeTxn`**; Σ pembayaran dihitung **di dalam transaksi** saat
+  add/update sehingga dua pembayaran bersamaan tidak bisa sama-sama lolos
+  cek sisa (anti-race); edit mengeluarkan pembayaran sendiri dari perhitungan;
+  validasi ulang memakai fungsi domain yang sama dengan form.
+- **Guard catatan**: `DebtRecordRepositoryImpl.updateDebt` menolak edit bila
+  catatan sudah punya pembayaran (`canEditDebt`) — nominal awal adalah batas
+  atas seluruh pembayaran.
+- **Saldo**: `WalletBalance` bertambah `debtPaymentIn`/`debtPaymentOut`;
+  `calculateWalletBalances` menerima daftar pembayaran dan memakai jenis
+  catatan induknya: **pembayaran utang terhubung → dompet sumber berkurang;
+  pembayaran piutang terhubung → dompet tujuan bertambah**; pembayaran tanpa
+  dompet tidak menyentuh saldo; tidak ada yang masuk `income`/`expense`
+  (ADR-014). `walletBalancesProvider` ikut memantau `debtPaymentListProvider`.
+- **UI**:
+  - `DebtPaymentFormPage` — tampil **sisa sebelum pembayaran** (nominal awal −
+    Σ pembayaran lain), tanggal, mode chips independen, label dompet
+    "Dompet sumber"/"Dompet tujuan penerimaan", catatan, peringatan non-
+    blocking saldo negatif (ADR-007), **info bila mode pembayaran berbeda
+    dari mode catatan awal**, tombol hapus (dengan konfirmasi) saat edit.
+  - `DebtDetailPage` — baris "Sudah dibayar" + sisa + status dari Σ
+    pembayaran; seksi **Riwayat Pembayaran** (nominal, tanggal, mode+dompet,
+    catatan; tap untuk edit/hapus); tombol **Catat pembayaran** (hanya
+    catatan aktif belum lunas); blok "Seluruh nominal sudah dibayar" saat
+    lunas; edit catatan dinonaktifkan + keterangan saat sudah ada
+    pembayaran; info bila ada pembayaran dengan mode berbeda dari catatan.
+  - `DebtListPage` — status chip, sisa per tile, dan kartu ringkasan kini
+    memakai `buildPaidTotals`.
+  - Arsip: catatan terarsip **tidak menerima pembayaran baru** (riwayat
+    tetap terlihat read-only); aturan konsisten dengan M3.
+- **Registrasi Isar**: `openIsar` membuka `DebtPaymentSchema` (5 koleksi).
+
+### Test
+
+`flutter test -j 1` → **132 lulus** (92 dari M0–M3 + 40 baru di M4).
+
+- `test/debt_payment_test.dart` — 21 test: validasi nominal/sisa/lunas/
+  arsip/mode/dompet, repository (relasi per catatan + urut tanggal, dua
+  pembayaran bertahap tidak melebihi sisa, edit tanpa menghitung diri
+  sendiri, `updatedAt`, dompet tak dikenal ditolak, catatan terarsip &
+  tak dikenal ditolak, hapus menjaga relasi, catatan berbayar tidak bisa
+  diedit, catatan lunas tetap di riwayat), `buildPaidTotals` + ringkasan.
+- `test/debt_balance_test.dart` — 16 test (7 baru): pembayaran utang linked
+  mengurangi saldo, piutang linked menambah, tanpa dompet tidak berubah,
+  mode pembayaran independen dari mode catatan, edit pembayaran menyesuaikan
+  dampak, hapus membalikkan dampak, regresi M1–M3 + pembayaran.
+- `test/debt_payment_page_test.dart` — 11 widget test: riwayat + sisa/status,
+  empty state, baris pembayaran + info mode berbeda, tombol hilang saat
+  lunas, edit catatan nonaktif/aktif, arsip read-only; form (sisa tampil,
+  info mode beda, tolak melebihi sisa, simpan valid menutup form).
+- `test/debt_list_page_test.dart` — 7 widget test (1 baru): status & sisa
+  memakai total pembayaran.
+- `test/debt_record_test.dart` — 18 test (skema bertambah `DebtPaymentSchema`
+  untuk guard edit).
+
+### Belum dikerjakan (batas M4)
+
+- Cicilan terjadwal/otomatis, bunga & denda, PayLater/kartu kredit.
+- Notifikasi jatuh tempo & pengingat pembayaran.
+- Sync Google Sheets untuk pembayaran (maupun dompet/transfer/catatan).
+- Perubahan besar pada dashboard & Insight.
+
+### Technical debt (menyusul M3)
+
+- `pubspec.yaml` version `1.0.0+1` sedangkan UI Profil menampilkan `v1.3.0`.
+- `README.md` masih menyimpan blok catatan lama di akhir file.
+- Baris `// ignore_for_file: experimental_member_use` di tiap `*.g.dart`
+  harus ditambahkan ulang setiap `build_runner`.
+- Belum ada widget test untuk halaman **form** transfer & form catatan
+  utang/piutang (form pembayaran sudah punya widget test).
 
 ## M3 — Debt & Receivable Foundation
 

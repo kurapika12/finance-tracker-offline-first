@@ -37,6 +37,13 @@ Google Sheets via Google Apps Script saat online.
   **terhubung dompet** (saldo ikut bertambah/berkurang) atau **tanpa dompet**
   (hanya catatan kewajiban). Arsip menjaga histori. Akses dari menu
   **Utang & Piutang** di Profil.
+- **Pembayaran utang/piutang** — cicilan sebagian maupun pelunasan lewat
+  detail catatan: riwayat pembayaran (nominal, tanggal, mode, dompet),
+  sisa nominal selalu dihitung dari total pembayaran, mode pembayaran
+  bebas (terhubung/tanpa dompet) walau berbeda dari catatan awal, edit &
+  hapus pembayaran dengan konfirmasi. Pembayaran terhubung menyesuaikan
+  saldo dompet sumber (utang) / tujuan (piutang) tanpa menjadi
+  pemasukan/pengeluaran.
 - **Sync dua arah** — data lokal di-push ke Google Sheets dan data baru di
   Sheet otomatis ditarik ke aplikasi saat online / saat tombol sync ditekan.
   Satu pintu sync per UUID (in-flight set) mencegah POST ganda, auto-retry
@@ -63,7 +70,7 @@ lib/
     transaction/                 # data (Isar, repo, sync) + domain + UI
     wallet/                      # Multi-Wallet: model, migrasi, saldo, UI
     transfer/                    # Transfer antar-dompet: model, validasi, UI
-    debt/                        # Utang & piutang: model, status, UI
+    debt/                        # Utang/piutang + pembayaran: model, status, UI
     insight/                     # halaman Analisa (ringkasan lokal)
     profile/                     # nama user persisten + halaman Profil
 ```

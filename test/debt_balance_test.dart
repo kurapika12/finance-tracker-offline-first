@@ -1,3 +1,4 @@
+import 'package:finance_tracker/features/debt/data/models/debt_payment_model.dart';
 import 'package:finance_tracker/features/debt/data/models/debt_record_model.dart';
 import 'package:finance_tracker/features/transaction/data/models/transaction_model.dart';
 import 'package:finance_tracker/features/transfer/data/models/transfer_model.dart';
@@ -15,6 +16,7 @@ List<CollectionSchema<dynamic>> get _schemas => const [
   WalletModelSchema,
   TransferModelSchema,
   DebtRecordSchema,
+  DebtPaymentSchema,
 ];
 
 WalletModel _wallet({
@@ -93,6 +95,25 @@ DebtRecord _debt({
     ..updatedAt = now;
 }
 
+DebtPayment _payment({
+  required String uuid,
+  required String recordUuid,
+  required double amount,
+  DebtPaymentMode mode = DebtPaymentMode.unlinkedWallet,
+  String? walletUuid,
+}) {
+  final now = DateTime(2026, 1, 20);
+  return DebtPayment()
+    ..uuid = uuid
+    ..debtRecordUuid = recordUuid
+    ..amount = amount
+    ..date = now
+    ..mode = mode
+    ..walletUuid = walletUuid
+    ..createdAt = now
+    ..updatedAt = now;
+}
+
 void main() {
   late TestIsar testIsar;
 
@@ -126,6 +147,12 @@ void main() {
     return testIsar.isar.writeTxn(() => testIsar.isar.debtRecords.putAll(list));
   }
 
+  Future<void> putPayments(List<DebtPayment> list) {
+    return testIsar.isar.writeTxn(
+      () => testIsar.isar.debtPayments.putAll(list),
+    );
+  }
+
   Future<List<WalletBalance>> currentBalances() async {
     final wallets = await testIsar.isar.walletModels.where().findAll();
     final transactions = await testIsar.isar.transactionModels
@@ -133,7 +160,14 @@ void main() {
         .findAll();
     final transfers = await testIsar.isar.transferModels.where().findAll();
     final debts = await testIsar.isar.debtRecords.where().findAll();
-    return calculateWalletBalances(wallets, transactions, transfers, debts);
+    final payments = await testIsar.isar.debtPayments.where().findAll();
+    return calculateWalletBalances(
+      wallets,
+      transactions,
+      transfers,
+      debts,
+      payments,
+    );
   }
 
   WalletBalance byUuid(List<WalletBalance> list, String uuid) {
@@ -412,8 +446,301 @@ void main() {
     });
   });
 
+  group('dampak pembayaran pada saldo (M4)', () {
+    test('pembayaran utang terhubung mengurangi saldo dompet sumber', () async {
+      testIsar = await openTestIsar(schemas: _schemas);
+      await putWallets([
+        _wallet(uuid: 'tunai', name: 'Tunai', initialBalance: 500000),
+      ]);
+      await putDebts([
+        _debt(
+          uuid: 'd1',
+          type: DebtType.debt,
+          initialAmount: 200000,
+          walletUuid: 'tunai',
+        ),
+      ]);
+      await putPayments([
+        _payment(
+          uuid: 'p1',
+          recordUuid: 'd1',
+          amount: 50000,
+          mode: DebtPaymentMode.linkedWallet,
+          walletUuid: 'tunai',
+        ),
+      ]);
+
+      final balances = await currentBalances();
+      final tunai = byUuid(balances, 'tunai');
+
+      expect(tunai.debtIn, 200000, reason: 'dampak catatan tetap utuh');
+      expect(tunai.debtPaymentOut, 50000);
+      expect(tunai.balance, 500000 + 200000 - 50000);
+      expect(tunai.income, 0, reason: 'bukan pemasukan/pengeluaran');
+      expect(tunai.expense, 0);
+    });
+
+    test('pembayaran piutang terhubung menambah saldo dompet tujuan', () async {
+      testIsar = await openTestIsar(schemas: _schemas);
+      await putWallets([
+        _wallet(uuid: 'bsi', name: 'BSI', initialBalance: 500000),
+      ]);
+      await putDebts([
+        _debt(
+          uuid: 'r1',
+          type: DebtType.receivable,
+          initialAmount: 200000,
+          walletUuid: 'bsi',
+        ),
+      ]);
+      await putPayments([
+        _payment(
+          uuid: 'p1',
+          recordUuid: 'r1',
+          amount: 80000,
+          mode: DebtPaymentMode.linkedWallet,
+          walletUuid: 'bsi',
+        ),
+      ]);
+
+      final balances = await currentBalances();
+      final bsi = byUuid(balances, 'bsi');
+
+      expect(bsi.debtOut, 200000, reason: 'piutang keluar tetap utuh');
+      expect(bsi.debtPaymentIn, 80000);
+      expect(bsi.balance, 500000 - 200000 + 80000);
+    });
+
+    test('pembayaran tanpa dompet tidak mengubah saldo', () async {
+      testIsar = await openTestIsar(schemas: _schemas);
+      await putWallets([
+        _wallet(uuid: 'tunai', name: 'Tunai', initialBalance: 0),
+      ]);
+      await putDebts([
+        _debt(
+          uuid: 'd1',
+          type: DebtType.debt,
+          initialAmount: 100000,
+          walletUuid: 'tunai',
+        ),
+      ]);
+      await putPayments([
+        _payment(uuid: 'p1', recordUuid: 'd1', amount: 40000),
+      ]);
+
+      final tunai = byUuid(await currentBalances(), 'tunai');
+      expect(tunai.debtPaymentIn, 0);
+      expect(tunai.debtPaymentOut, 0);
+      expect(tunai.balance, 100000, reason: 'hanya dampak catatan');
+    });
+
+    test('mode pembayaran independen dari mode catatan awal', () async {
+      testIsar = await openTestIsar(schemas: _schemas);
+      await putWallets([
+        _wallet(uuid: 'a', name: 'A', initialBalance: 100000),
+        _wallet(uuid: 'b', name: 'B', initialBalance: 100000),
+      ]);
+      // Catatan tanpa dompet + pembayaran terhubung: hanya pembayaran yang
+      // menyentuh saldo.
+      await putDebts([
+        _debt(
+          uuid: 'd1',
+          type: DebtType.debt,
+          initialAmount: 500000,
+          mode: DebtRecordMode.unlinkedWallet,
+          walletUuid: null,
+        ),
+        // Catatan terhubung + pembayaran tanpa dompet: hanya catatan yang
+        // menyentuh saldo.
+        _debt(
+          uuid: 'd2',
+          type: DebtType.debt,
+          initialAmount: 200000,
+          walletUuid: 'b',
+        ),
+      ]);
+      await putPayments([
+        _payment(
+          uuid: 'p1',
+          recordUuid: 'd1',
+          amount: 50000,
+          mode: DebtPaymentMode.linkedWallet,
+          walletUuid: 'a',
+        ),
+        _payment(
+          uuid: 'p2',
+          recordUuid: 'd2',
+          amount: 60000,
+          mode: DebtPaymentMode.unlinkedWallet,
+        ),
+      ]);
+
+      final balances = await currentBalances();
+      expect(byUuid(balances, 'a').balance, 100000 - 50000);
+      expect(byUuid(balances, 'a').debtIn, 0, reason: 'catatan tanpa dompet');
+      expect(byUuid(balances, 'b').balance, 100000 + 200000);
+      expect(
+        byUuid(balances, 'b').debtPaymentOut,
+        0,
+        reason: 'pembayaran tanpa dompet',
+      );
+    });
+
+    test('edit pembayaran menyesuaikan dampak saldo secara atomik', () async {
+      testIsar = await openTestIsar(schemas: _schemas);
+      await putWallets([_wallet(uuid: 'a', name: 'A')]);
+      await putDebts([
+        _debt(
+          uuid: 'd1',
+          type: DebtType.debt,
+          initialAmount: 100000,
+          walletUuid: 'a',
+        ),
+      ]);
+      await putPayments([
+        _payment(
+          uuid: 'p1',
+          recordUuid: 'd1',
+          amount: 40000,
+          mode: DebtPaymentMode.linkedWallet,
+          walletUuid: 'a',
+        ),
+      ]);
+      expect(byUuid(await currentBalances(), 'a').balance, 60000);
+
+      // Naikkan nominal: dampak keluar membesar.
+      final stored =
+          (await testIsar.isar.debtPayments
+                .filter()
+                .uuidEqualTo('p1')
+                .findFirst())!
+            ..amount = 70000;
+      await testIsar.isar.writeTxn(
+        () => testIsar.isar.debtPayments.put(stored),
+      );
+      expect(byUuid(await currentBalances(), 'a').balance, 30000);
+
+      // Pindah ke tanpa dompet: dampak pembayaran hilang total.
+      stored
+        ..mode = DebtPaymentMode.unlinkedWallet
+        ..walletUuid = null;
+      await testIsar.isar.writeTxn(
+        () => testIsar.isar.debtPayments.put(stored),
+      );
+      final balances = await currentBalances();
+      expect(byUuid(balances, 'a').balance, 100000);
+      expect(byUuid(balances, 'a').debtPaymentOut, 0);
+    });
+
+    test('hapus pembayaran membalikkan dampak saldo', () async {
+      testIsar = await openTestIsar(schemas: _schemas);
+      await putWallets([_wallet(uuid: 'a', name: 'A')]);
+      await putDebts([
+        _debt(
+          uuid: 'd1',
+          type: DebtType.receivable,
+          initialAmount: 100000,
+          walletUuid: 'a',
+        ),
+      ]);
+      await putPayments([
+        _payment(
+          uuid: 'p1',
+          recordUuid: 'd1',
+          amount: 30000,
+          mode: DebtPaymentMode.linkedWallet,
+          walletUuid: 'a',
+        ),
+      ]);
+      // Piutang: saldo = 0 − 100rb + 30rb = −70rb.
+      expect(byUuid(await currentBalances(), 'a').balance, -70000);
+
+      final target = (await testIsar.isar.debtPayments
+          .filter()
+          .uuidEqualTo('p1')
+          .findFirst())!;
+      await testIsar.isar.writeTxn(
+        () => testIsar.isar.debtPayments.delete(target.isarId),
+      );
+
+      final balances = await currentBalances();
+      expect(byUuid(balances, 'a').balance, -100000);
+      expect(byUuid(balances, 'a').debtPaymentIn, 0);
+      expect(
+        await testIsar.isar.debtRecords.where().count(),
+        1,
+        reason: 'catatan tetap ada',
+      );
+    });
+
+    test('regresi M1–M3 + pembayaran saling tidak mengganggu', () async {
+      testIsar = await openTestIsar(schemas: _schemas);
+      await putWallets([
+        _wallet(uuid: 'a', name: 'A', initialBalance: 100000),
+        _wallet(uuid: 'b', name: 'B', initialBalance: 0),
+      ]);
+      await putTransactions([
+        _tx(
+          uuid: 'tx1',
+          type: TransactionType.income,
+          amount: 50000,
+          walletUuid: 'a',
+          category: 'Gaji',
+        ),
+      ]);
+      await putTransfers([
+        _transfer(uuid: 'tr1', from: 'a', to: 'b', amount: 30000),
+      ]);
+      await putDebts([
+        _debt(
+          uuid: 'd1',
+          type: DebtType.debt,
+          initialAmount: 70000,
+          walletUuid: 'b',
+        ),
+        _debt(
+          uuid: 'r1',
+          type: DebtType.receivable,
+          initialAmount: 10000,
+          walletUuid: 'a',
+        ),
+      ]);
+      await putPayments([
+        _payment(
+          uuid: 'pd',
+          recordUuid: 'd1',
+          amount: 20000,
+          mode: DebtPaymentMode.linkedWallet,
+          walletUuid: 'b',
+        ),
+        _payment(
+          uuid: 'pr',
+          recordUuid: 'r1',
+          amount: 5000,
+          mode: DebtPaymentMode.linkedWallet,
+          walletUuid: 'a',
+        ),
+      ]);
+
+      final balances = await currentBalances();
+      final a = byUuid(balances, 'a');
+      final b = byUuid(balances, 'b');
+
+      // a: 100rb + 50rb income − 30rb transfer − 10rb piutang + 5rb
+      //    pembayaran piutang masuk.
+      expect(a.income, 50000);
+      expect(a.transferOut, 30000);
+      expect(a.balance, 100000 + 50000 - 30000 - 10000 + 5000);
+      // b: 0 + 30rb transfer + 70rb utang − 20rb pembayaran utang keluar.
+      expect(b.debtIn, 70000);
+      expect(b.debtPaymentOut, 20000);
+      expect(b.balance, 0 + 30000 + 70000 - 20000);
+      expect(calculateTotalWalletBalance(balances), 115000 + 80000);
+    });
+  });
+
   group('data lama tetap aman setelah skema utang/piutang', () {
-    test('DB era M0 terbaca utuh dengan 4 koleksi', () async {
+    test('DB era M0 terbaca utuh dengan 5 koleksi', () async {
       // 1. DB era sebelum Multi-Wallet (tanpa walletUuid).
       testIsar = await openTestIsar(
         schemas: const [LegacyTransactionModelSchema],

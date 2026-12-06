@@ -1,7 +1,10 @@
 import 'dart:async';
 
+import 'package:finance_tracker/features/debt/data/models/debt_payment_model.dart';
 import 'package:finance_tracker/features/debt/data/models/debt_record_model.dart';
+import 'package:finance_tracker/features/debt/data/repositories/debt_payment_repository_provider.dart';
 import 'package:finance_tracker/features/debt/data/repositories/debt_record_repository_provider.dart';
+import 'package:finance_tracker/features/debt/domain/debt_payment_repository.dart';
 import 'package:finance_tracker/features/debt/domain/debt_repository.dart';
 import 'package:finance_tracker/features/debt/presentation/pages/debt_list_page.dart';
 import 'package:finance_tracker/features/wallet/data/models/wallet_model.dart';
@@ -96,6 +99,43 @@ class _FakeDebtRepository implements DebtRepository {
   }
 }
 
+class _FakeDebtPaymentRepository implements DebtPaymentRepository {
+  _FakeDebtPaymentRepository({List<DebtPayment>? seed}) : items = [...?seed];
+
+  final List<DebtPayment> items;
+
+  @override
+  Future<void> addPayment(DebtPayment payment) async {
+    items.insert(0, payment);
+  }
+
+  @override
+  Future<void> updatePayment(DebtPayment payment) async {}
+
+  @override
+  Future<void> deletePayment(String uuid) async {
+    items.removeWhere((p) => p.uuid == uuid);
+  }
+
+  @override
+  Future<List<DebtPayment>> getAllPayments() async => items;
+
+  @override
+  Future<List<DebtPayment>> getPaymentsForRecord(String debtRecordUuid) async {
+    return items
+        .where((p) => p.debtRecordUuid == debtRecordUuid)
+        .toList(growable: false);
+  }
+
+  @override
+  Future<DebtPayment?> getByUuid(String uuid) async {
+    for (final payment in items) {
+      if (payment.uuid == uuid) return payment;
+    }
+    return null;
+  }
+}
+
 WalletModel _wallet(String uuid, String name, {bool isDefault = false}) {
   final now = DateTime(2026, 1, 1);
   return WalletModel()
@@ -134,8 +174,9 @@ DebtRecord _debt({
 Future<void> _pump(
   WidgetTester tester,
   List<WalletModel> wallets,
-  _FakeDebtRepository debts,
-) async {
+  _FakeDebtRepository debts, [
+  List<DebtPayment> seedPayments = const [],
+]) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -143,6 +184,9 @@ Future<void> _pump(
           return _FakeWalletRepository(wallets);
         }),
         debtRepositoryProvider.overrideWith((ref) async => debts),
+        debtPaymentRepositoryProvider.overrideWith(
+          (ref) async => _FakeDebtPaymentRepository(seed: seedPayments),
+        ),
       ],
       child: const MaterialApp(home: DebtListPage()),
     ),
@@ -277,5 +321,37 @@ void main() {
 
     expect(find.text('Gagal memuat catatan'), findsOneWidget);
     expect(find.text('Coba lagi'), findsOneWidget);
+  });
+
+  testWidgets('status dan sisa memakai total pembayaran', (tester) async {
+    final debts = _FakeDebtRepository(
+      seed: [
+        _debt(
+          uuid: 'd1',
+          type: DebtType.debt,
+          personName: 'Budi',
+          initialAmount: 100000,
+        ),
+      ],
+    );
+    await _pump(
+      tester,
+      [_wallet('a', 'BSI', isDefault: true)],
+      debts,
+      [
+        DebtPayment()
+          ..uuid = 'p1'
+          ..debtRecordUuid = 'd1'
+          ..amount = 40000
+          ..date = DateTime(2026, 1, 20)
+          ..mode = DebtPaymentMode.unlinkedWallet
+          ..createdAt = DateTime(2026, 1, 20)
+          ..updatedAt = DateTime(2026, 1, 20),
+      ],
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sebagian'), findsOneWidget);
+    expect(find.textContaining('Rp60.000'), findsWidgets);
   });
 }

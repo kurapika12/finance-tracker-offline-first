@@ -8,6 +8,7 @@ import '../../../wallet/presentation/providers/wallet_list_provider.dart';
 import '../../data/models/debt_record_model.dart';
 import '../../domain/debt_status.dart';
 import '../providers/debt_list_provider.dart';
+import '../providers/debt_payment_list_provider.dart';
 import 'debt_detail_page.dart';
 import 'debt_form_page.dart';
 
@@ -81,6 +82,7 @@ class _DebtListPageState extends ConsumerState<DebtListPage>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final debtsAsync = ref.watch(debtListProvider);
+    final paymentsAsync = ref.watch(debtPaymentListProvider);
     final walletsAsync = ref.watch(walletListProvider);
     final isVisible = ref.watch(balanceVisibilityProvider).valueOrNull ?? true;
     final localeReady = ref.watch(localeReadyProvider).valueOrNull ?? false;
@@ -129,7 +131,17 @@ class _DebtListPageState extends ConsumerState<DebtListPage>
           onRetry: () => ref.invalidate(debtListProvider),
         ),
         data: (records) {
-          final summary = summarizeDebts(records);
+          if (paymentsAsync.isLoading) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (paymentsAsync.hasError) {
+            return _ErrorState(
+              message: '${paymentsAsync.error}',
+              onRetry: () => ref.invalidate(debtPaymentListProvider),
+            );
+          }
+          final paidTotals = buildPaidTotals(paymentsAsync.requireValue);
+          final summary = summarizeDebts(records, paidTotals);
           return Column(
             children: [
               _SummaryCard(
@@ -147,6 +159,7 @@ class _DebtListPageState extends ConsumerState<DebtListPage>
                       records: records,
                       showArchived: _showArchived,
                       walletNames: walletNames,
+                      paidTotals: paidTotals,
                       isVisible: isVisible,
                       currencyFormat: _currencyFormat,
                       localeReady: localeReady,
@@ -158,6 +171,7 @@ class _DebtListPageState extends ConsumerState<DebtListPage>
                       records: records,
                       showArchived: _showArchived,
                       walletNames: walletNames,
+                      paidTotals: paidTotals,
                       isVisible: isVisible,
                       currencyFormat: _currencyFormat,
                       localeReady: localeReady,
@@ -311,6 +325,7 @@ class _DebtListView extends StatelessWidget {
     required this.records,
     required this.showArchived,
     required this.walletNames,
+    required this.paidTotals,
     required this.isVisible,
     required this.currencyFormat,
     required this.localeReady,
@@ -322,6 +337,7 @@ class _DebtListView extends StatelessWidget {
   final List<DebtRecord> records;
   final bool showArchived;
   final Map<String, String> walletNames;
+  final Map<String, double> paidTotals;
   final bool isVisible;
   final NumberFormat currencyFormat;
   final bool localeReady;
@@ -348,9 +364,14 @@ class _DebtListView extends StatelessWidget {
       separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
         final record = items[index];
-        final status = computeDebtStatus(initialAmount: record.initialAmount);
+        final paid = paidTotals[record.uuid] ?? 0;
+        final status = computeDebtStatus(
+          initialAmount: record.initialAmount,
+          paidAmount: paid,
+        );
         final remaining = debtRemainingAmount(
           initialAmount: record.initialAmount,
+          paidAmount: paid,
         );
         final walletName = record.walletUuid == null
             ? null

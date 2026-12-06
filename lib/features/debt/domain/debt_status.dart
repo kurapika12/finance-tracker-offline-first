@@ -1,3 +1,4 @@
+import '../data/models/debt_payment_model.dart';
 import '../data/models/debt_record_model.dart';
 
 /// Status pelunasan sebuah catatan utang/piutang.
@@ -17,9 +18,8 @@ enum DebtStatus {
 
 /// Hitung status dari nominal awal + total pembayaran valid.
 ///
-/// M3: fitur pembayaran belum ada, jadi selalu panggil dengan `paidAmount`
-/// default `0` → `belumDibayar`. M4 meneruskan Σ pembayaran di sini tanpa
-/// mengubah bentuk fungsi.
+/// `paidAmount` = Σ pembayaran catatan tersebut (lihat [buildPaidTotals]).
+/// Default `0` → `belumDibayar` untuk catatan tanpa pembayaran.
 DebtStatus computeDebtStatus({
   required double initialAmount,
   double paidAmount = 0,
@@ -39,9 +39,22 @@ double debtRemainingAmount({
 }
 
 /// Catatan hanya boleh diedit selama belum ada pembayaran — agar riwayat
-/// pembayaran (M4) tidak merusak catatan awal. M3 semua catatan editable
-/// karena `paidAmount` selalu 0.
+/// pembayaran tidak merusak catatan awal (nominal awal adalah batas atas
+/// seluruh pembayaran).
 bool canEditDebt({required double paidAmount}) => paidAmount <= 0;
+
+/// Total pembayaran valid per catatan: `DebtRecord.uuid` → Σ `amount`.
+///
+/// Satu kali pemindaian O(n) untuk seluruh daftar; hasilnya dipakai bersama
+/// oleh halaman daftar, detail, dan profil.
+Map<String, double> buildPaidTotals(Iterable<DebtPayment> payments) {
+  final totals = <String, double>{};
+  for (final payment in payments) {
+    totals[payment.debtRecordUuid] =
+        (totals[payment.debtRecordUuid] ?? 0) + payment.amount;
+  }
+  return totals;
+}
 
 /// Ringkasan daftar catatan untuk halaman Utang & Piutang.
 class DebtSummary {
@@ -62,9 +75,14 @@ class DebtSummary {
 
 /// Ringkasan catatan **aktif** (belum diarsipkan).
 ///
-/// Sisa nominal dihitung dengan `paidAmount = 0` (M3). Arsip tidak ikut
-/// dihitung sebagai aktif, tapi tetap tersimpan di daftar riwayat arsip.
-DebtSummary summarizeDebts(Iterable<DebtRecord> records) {
+/// Sisa nominal dihitung dengan total pembayaran masing-masing catatan dari
+/// `paidTotals` (hasil [buildPaidTotals]); tanpa map → dianggap belum ada
+/// pembayaran. Arsip tidak ikut dihitung sebagai aktif, tapi tetap
+/// tersimpan di daftar riwayat arsip.
+DebtSummary summarizeDebts(
+  Iterable<DebtRecord> records, [
+  Map<String, double> paidTotals = const {},
+]) {
   var debtCount = 0;
   var receivableCount = 0;
   var debtRemaining = 0.0;
@@ -72,7 +90,10 @@ DebtSummary summarizeDebts(Iterable<DebtRecord> records) {
 
   for (final record in records) {
     if (record.isArchived) continue;
-    final remaining = debtRemainingAmount(initialAmount: record.initialAmount);
+    final remaining = debtRemainingAmount(
+      initialAmount: record.initialAmount,
+      paidAmount: paidTotals[record.uuid] ?? 0,
+    );
     if (record.type == DebtType.debt) {
       debtCount++;
       debtRemaining += remaining;

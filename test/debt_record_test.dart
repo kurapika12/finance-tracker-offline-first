@@ -1,3 +1,4 @@
+import 'package:finance_tracker/features/debt/data/models/debt_payment_model.dart';
 import 'package:finance_tracker/features/debt/data/models/debt_record_model.dart';
 import 'package:finance_tracker/features/debt/data/repositories/debt_record_repository_impl.dart';
 import 'package:finance_tracker/features/debt/domain/debt_status.dart';
@@ -8,7 +9,12 @@ import 'package:isar_community/isar.dart';
 
 import 'isar_test_helper.dart';
 
-List<CollectionSchema<dynamic>> get _schemas => const [DebtRecordSchema];
+// DebtPaymentSchema ikut dibuka: updateDebt memeriksa riwayat pembayaran
+// di dalam writeTxn (guard M4).
+List<CollectionSchema<dynamic>> get _schemas => const [
+  DebtRecordSchema,
+  DebtPaymentSchema,
+];
 
 DebtRecord _record({
   required String uuid,

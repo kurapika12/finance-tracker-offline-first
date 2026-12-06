@@ -1,3 +1,4 @@
+import '../../debt/data/models/debt_payment_model.dart';
 import '../../debt/data/models/debt_record_model.dart';
 import '../../transaction/data/models/transaction_model.dart';
 import '../../transfer/data/models/transfer_model.dart';
@@ -7,12 +8,14 @@ import '../data/models/wallet_model.dart';
 ///
 /// Saldo dompet = saldo awal + pemasukan - pengeluaran
 ///                + transfer masuk - transfer keluar
-///                + utang terhubung - piutang terhubung.
+///                + utang terhubung - piutang terhubung
+///                + pembayaran piutang terhubung - pembayaran utang terhubung.
 ///
 /// Saldo awal tidak pernah diperlakukan sebagai pemasukan; transfer tidak
-/// pernah dihitung sebagai pemasukan/pengeluaran; dan catatan utang/piutang
-/// juga tidak pernah masuk `income`/`expense` — dampaknya hanya melalui
-/// `debtIn`/`debtOut` (lihat `docs/DECISIONS.md` ADR-010).
+/// pernah dihitung sebagai pemasukan/pengeluaran; catatan utang/piutang dan
+/// pembayarannya juga tidak pernah masuk `income`/`expense` — dampaknya
+/// hanya melalui `debtIn`/`debtOut`/`debtPaymentIn`/`debtPaymentOut`
+/// (lihat `docs/DECISIONS.md` ADR-010 & ADR-014).
 class WalletBalance {
   const WalletBalance({
     required this.wallet,
@@ -22,6 +25,8 @@ class WalletBalance {
     this.transferOut = 0,
     this.debtIn = 0,
     this.debtOut = 0,
+    this.debtPaymentIn = 0,
+    this.debtPaymentOut = 0,
   });
 
   final WalletModel wallet;
@@ -36,6 +41,15 @@ class WalletBalance {
   /// Piutang terhubung ke dompet ini (uang dipinjamkan → saldo berkurang).
   final double debtOut;
 
+  /// Pembayaran piutang **terhubung** ke dompet ini (penerimaan → bertambah).
+  ///
+  /// Hanya pembayaran ber-`DebtPaymentMode.linkedWallet`; yang tanpa dompet
+  /// tidak pernah menyentuh saldo.
+  final double debtPaymentIn;
+
+  /// Pembayaran utang **terhubung** ke dompet ini (dibayarkan → berkurang).
+  final double debtPaymentOut;
+
   double get balance =>
       wallet.initialBalance +
       income -
@@ -43,7 +57,9 @@ class WalletBalance {
       transferIn -
       transferOut +
       debtIn -
-      debtOut;
+      debtOut +
+      debtPaymentIn -
+      debtPaymentOut;
 }
 
 /// Hitung saldo satu dompet dari seluruh sumber transaksi (murni, tanpa Isar).
@@ -55,23 +71,26 @@ WalletBalance calculateWalletBalance(
   Iterable<TransactionModel> transactions, [
   Iterable<TransferModel> transfers = const [],
   Iterable<DebtRecord> debts = const [],
+  Iterable<DebtPayment> payments = const [],
 ]) {
   return calculateWalletBalances(
     [wallet],
     transactions,
     transfers,
     debts,
+    payments,
   ).first;
 }
 
 /// Hitung saldo seluruh dompet dalam **satu kali** pemindaian per sumber
-/// (dikelompokkan per `walletUuid`) — O(n+m+k+w), bukan O(w×(n+m+k)),
+/// (dikelompokkan per `walletUuid`) — O(n+m+k+w+p), bukan O(w×(n+m+k+w+p)),
 /// agar layar tetap ringan saat riwayat transaksi sudah puluhan ribu.
 List<WalletBalance> calculateWalletBalances(
   Iterable<WalletModel> wallets,
   Iterable<TransactionModel> transactions, [
   Iterable<TransferModel> transfers = const [],
   Iterable<DebtRecord> debts = const [],
+  Iterable<DebtPayment> payments = const [],
 ]) {
   final incomeByWallet = <String, double>{};
   final expenseByWallet = <String, double>{};
@@ -111,6 +130,29 @@ List<WalletBalance> calculateWalletBalances(
     }
   }
 
+  // Pembayaran terhubung: membayar utang mengurangi saldo dompet sumber;
+  // menerima pembayaran piutang menambah saldo dompet tujuan. Pembayaran
+  // tanpa dompet tidak menyentuh saldo sama sekali. Jenis dampak diambil
+  // dari jenis catatan induknya (utang vs piutang).
+  final recordTypeByUuid = <String, DebtType>{
+    for (final record in debts) record.uuid: record.type,
+  };
+  final paymentInByWallet = <String, double>{};
+  final paymentOutByWallet = <String, double>{};
+  for (final payment in payments) {
+    if (payment.mode != DebtPaymentMode.linkedWallet) continue;
+    final uuid = payment.walletUuid;
+    if (uuid == null) continue;
+    final recordType = recordTypeByUuid[payment.debtRecordUuid];
+    if (recordType == null) continue;
+    if (recordType == DebtType.debt) {
+      paymentOutByWallet[uuid] =
+          (paymentOutByWallet[uuid] ?? 0) + payment.amount;
+    } else {
+      paymentInByWallet[uuid] = (paymentInByWallet[uuid] ?? 0) + payment.amount;
+    }
+  }
+
   return wallets
       .map(
         (wallet) => WalletBalance(
@@ -121,6 +163,8 @@ List<WalletBalance> calculateWalletBalances(
           transferOut: transferOutByWallet[wallet.uuid] ?? 0,
           debtIn: debtInByWallet[wallet.uuid] ?? 0,
           debtOut: debtOutByWallet[wallet.uuid] ?? 0,
+          debtPaymentIn: paymentInByWallet[wallet.uuid] ?? 0,
+          debtPaymentOut: paymentOutByWallet[wallet.uuid] ?? 0,
         ),
       )
       .toList(growable: false);

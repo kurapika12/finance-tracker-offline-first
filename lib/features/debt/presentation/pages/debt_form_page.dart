@@ -12,6 +12,7 @@ import '../../../wallet/presentation/providers/wallet_list_provider.dart';
 import '../../data/models/debt_record_model.dart';
 import '../../domain/debt_validation.dart';
 import '../providers/debt_list_provider.dart';
+import '../widgets/debt_form_widgets.dart';
 
 /// Form tambah/edit catatan utang/piutang.
 class DebtFormPage extends ConsumerStatefulWidget {
@@ -314,11 +315,11 @@ class _DebtFormPageState extends ConsumerState<DebtFormPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        _Card(
+                        DebtCard(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const _Label('Nominal'),
+                              const DebtFieldLabel('Nominal'),
                               const SizedBox(height: 8),
                               TextFormField(
                                 controller: _amountController,
@@ -349,7 +350,7 @@ class _DebtFormPageState extends ConsumerState<DebtFormPage> {
                                     : null,
                               ),
                               const Divider(height: 24),
-                              const _Label('Nama orang'),
+                              const DebtFieldLabel('Nama orang'),
                               const SizedBox(height: 8),
                               TextFormField(
                                 controller: _personController,
@@ -373,16 +374,16 @@ class _DebtFormPageState extends ConsumerState<DebtFormPage> {
                           ),
                         ),
                         const SizedBox(height: 12),
-                        _Card(
+                        DebtCard(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const _Label('Mode pencatatan'),
+                              const DebtFieldLabel('Mode pencatatan'),
                               const SizedBox(height: 10),
                               Row(
                                 children: [
                                   Expanded(
-                                    child: _ModeChip(
+                                    child: DebtModeChip(
                                       label: 'Terhubung dompet',
                                       icon:
                                           Icons.account_balance_wallet_outlined,
@@ -399,7 +400,7 @@ class _DebtFormPageState extends ConsumerState<DebtFormPage> {
                                   ),
                                   const SizedBox(width: 8),
                                   Expanded(
-                                    child: _ModeChip(
+                                    child: DebtModeChip(
                                       label: 'Tanpa dompet',
                                       icon: Icons.notes_rounded,
                                       selected:
@@ -427,7 +428,7 @@ class _DebtFormPageState extends ConsumerState<DebtFormPage> {
                               ),
                               if (_mode == DebtRecordMode.linkedWallet) ...[
                                 const SizedBox(height: 12),
-                                _WalletPicker(
+                                DebtWalletPicker(
                                   label: walletLabelFor(_type),
                                   wallets: selectable,
                                   selectedUuid: _walletUuid,
@@ -448,11 +449,11 @@ class _DebtFormPageState extends ConsumerState<DebtFormPage> {
                           ),
                         ),
                         const SizedBox(height: 12),
-                        _Card(
+                        DebtCard(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const _Label('Detail'),
+                              const DebtFieldLabel('Detail'),
                               const SizedBox(height: 8),
                               InkWell(
                                 borderRadius: BorderRadius.circular(14),
@@ -696,219 +697,6 @@ class _DebtFormPageState extends ConsumerState<DebtFormPage> {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _WalletPicker extends StatelessWidget {
-  const _WalletPicker({
-    required this.label,
-    required this.wallets,
-    required this.selectedUuid,
-    required this.balances,
-    required this.onChanged,
-    this.errorText,
-  });
-
-  final String label;
-  final List<WalletModel> wallets;
-  final String? selectedUuid;
-  final List<WalletBalance> balances;
-  final ValueChanged<String?> onChanged;
-  final String? errorText;
-
-  double _balanceOf(String uuid) {
-    for (final item in balances) {
-      if (item.wallet.uuid == uuid) return item.balance;
-    }
-    return 0;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final currency = NumberFormat.decimalPattern('id_ID');
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _Label(label),
-        const SizedBox(height: 8),
-        InputDecorator(
-          decoration: InputDecoration(
-            errorText: errorText,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-            filled: true,
-            fillColor: theme.colorScheme.surface,
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 14,
-              vertical: 4,
-            ),
-          ),
-          child: DropdownButtonHideUnderline(
-            child: DropdownButton<String>(
-              value: selectedUuid,
-              isExpanded: true,
-              icon: const Icon(Icons.keyboard_arrow_down_rounded),
-              items: wallets
-                  .map(
-                    (w) => DropdownMenuItem(
-                      value: w.uuid,
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              w.isArchived ? '${w.name} (arsip)' : w.name,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Rp${currency.format(_balanceOf(w.uuid))}',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: _balanceOf(w.uuid) < 0
-                                  ? Colors.red.shade600
-                                  : theme.colorScheme.onSurfaceVariant,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                  .toList(),
-              onChanged: onChanged,
-            ),
-          ),
-        ),
-        if (selectedUuid != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 6, left: 4),
-            child: Text(
-              'Saldo saat ini: Rp${currency.format(_balanceOf(selectedUuid!))}',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-class _ModeChip extends StatelessWidget {
-  const _ModeChip({
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final enabled = onTap != null;
-    return InkWell(
-      borderRadius: BorderRadius.circular(14),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-        decoration: BoxDecoration(
-          color: selected
-              ? theme.colorScheme.primaryContainer
-              : theme.colorScheme.surface,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: selected
-                ? theme.colorScheme.primary
-                : theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
-            width: selected ? 1.5 : 1,
-          ),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              icon,
-              size: 16,
-              color: !enabled
-                  ? theme.colorScheme.outline
-                  : selected
-                  ? theme.colorScheme.primary
-                  : theme.colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                label,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: !enabled
-                      ? theme.colorScheme.outline
-                      : selected
-                      ? theme.colorScheme.onPrimaryContainer
-                      : theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _Card extends StatelessWidget {
-  const _Card({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: theme.colorScheme.shadow.withValues(alpha: 0.06),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      child: child,
-    );
-  }
-}
-
-class _Label extends StatelessWidget {
-  const _Label(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Text(
-      text.toUpperCase(),
-      style: theme.textTheme.labelSmall?.copyWith(
-        color: theme.colorScheme.onSurfaceVariant,
-        fontWeight: FontWeight.bold,
-        letterSpacing: 1.2,
       ),
     );
   }

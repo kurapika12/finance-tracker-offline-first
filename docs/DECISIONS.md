@@ -166,7 +166,7 @@ rename dompet tidak memutus catatan. Aplikasi tidak punya "hapus dompet"
 
 ## ADR-011: Status utang/piutang diturunkan, bukan disimpan
 
-**Status:** diterapkan (M3), siap untuk M4
+**Status:** diterapkan (M3–M4)
 
 Status (`Belum Dibayar` / `Sebagian` / `Lunas`) **tidak** menjadi kolom
 database. Ia diturunkan dari `initialAmount` dan total pembayaran valid oleh
@@ -174,15 +174,14 @@ fungsi murni `computeDebtStatus` / `debtRemainingAmount` di
 `lib/features/debt/domain/debt_status.dart`.
 
 M3 belum punya pembayaran, jadi semua catatan berstatus `Belum Dibayar`
-(`paidAmount` default `0`). Struktur yang disiapkan untuk M4:
+(`paidAmount` default `0`). M4 mewujudkannya tanpa mengubah bentuk fungsi:
 
-- signature fungsi sudah menerima `paidAmount` — M4 tinggal meneruskan
-  Σ pembayaran tanpa mengubah bentuk;
-- `canEditDebt(paidAmount: …)` menjadi gerbang edit: catatan dengan
-  pembayaran tidak boleh diedit agar riwayat tidak rusak;
-- **belum ada** field `paidAmount` maupun koleksi pembayaran di M3 (tidak
-  prematur). Rencana M4: koleksi `DebtPaymentModel` terpisah, lalu
-  `paidAmount` dihitung dari Σ pembayaran per catatan.
+- koleksi `DebtPayment` terpisah; `buildPaidTotals(payments)` menjumlahkan
+  pembayaran per `DebtRecord.uuid` (satu kali pemindaian O(n));
+- sisa/status dihitung dari `initialAmount − Σ pembayaran` — **tidak pernah**
+  menyimpan `paidAmount`/sisa sebagai kolom;
+- `canEditDebt(paidAmount)` menjadi gerbang edit: catatan dengan pembayaran
+  tidak bisa diedit (ditegakkan di UI **dan** di `updateDebt` dalam `writeTxn`).
 
 Tidak ada bunga, denda, maupun notifikasi jatuh tempo di milestone ini.
 
@@ -197,3 +196,82 @@ Tidak ada bunga, denda, maupun notifikasi jatuh tempo di milestone ini.
 - `calculateWalletBalances` mengelompokkan transaksi/transfer/utang per
   `walletUuid` dalam satu pemindaian (O(n+m+k+w)) alih-alih menyaring
   ulang daftar untuk tiap dompet (O(w×(n+m+k))).
+
+## ADR-013: Mode pembayaran independen dari mode catatan awal
+
+**Status:** diterapkan (M4)
+
+`DebtPayment.mode` dipilih **terpisah** dari `DebtRecord.mode`:
+
+- catatan **tanpa dompet** tetap bisa dibayar lewat dompet (pembayaran
+  `linkedWallet`) — saldo dompet ikut berubah padahal nominal awal tidak
+  pernah masuk saldo;
+- catatan **terhubung dompet** tetap bisa dibayar **tanpa** dompet
+  (`unlinkedWallet`) — sisa catatan tercatat, tetapi saldo dompet tidak
+  ikut berkurang;
+- pembayaran selalu boleh memakai dompet **berbeda** dari dompet catatan
+  (mis. utang dicatat masuk Tunai, tetapi dibayar dari BSI).
+
+**Alasan:** dompet catatan menjelaskan dari mana uang awal masuk/keluar;
+dompet pembayaran menjelaskan ke mana uang pembayaran mengalir — dua hal
+berbeda yang bisa berubah secara independen.
+
+**Konsekuensi UI:** bila mode pembayaran ≠ mode catatan awal, form
+menampilkan info khusus dan detail menampilkan peringatan — agar pengguna
+sadarmengapa saldo dompet tidak mencerminkan seluruh perpindahan uang.
+
+**Alternatif yang ditolak:** memaksa mode pembayaran mengikuti mode catatan —
+membuat catatan tanpa dompet mustahil dibayar lewat dompet (padahal uang
+nyata berpindah) dan sebaliknya.
+
+## ADR-014: Pembayaran koleksi terpisah, dampak saldo dari jenis catatan
+
+**Status:** diterapkan (M4)
+
+`DebtPayment` adalah `@collection` sendiri — satu catatan punya banyak
+pembayaran. Seperti ADR-008/ADR-010, ini menjaga pembayaran **tidak** pernah
+bocor ke laporan income/expense maupun daftar transfer.
+
+Dampak saldo (turunan, `wallet_balance.dart`):
+
+```text
+saldo = initialBalance + income − expense + transferIn − transferOut
+      + debtIn − debtOut + debtPaymentIn − debtPaymentOut
+```
+
+- `debtPaymentOut` = Σ pembayaran **utang** ber-mode `linkedWallet` ke dompet
+  tersebut (uang keluar membayar kreditur);
+- `debtPaymentIn` = Σ pembayaran **piutang** ber-mode `linkedWallet` ke
+  dompet tersebut (uang masuk dari debitur);
+- jenis dampak diambil dari **jenis catatan induknya**; pembayaran tanpa
+  dompet tidak pernah menyentuh saldo;
+- **anti-race:** validasi sisa (Σ pembayaran ≤ nominal awal) dihitung di
+  dalam `writeTxn` yang sama dengan penyimpanan — Isar memblokir `writeTxn`
+  lain, jadi dua pembayaran bersamaan tidak bisa sama-sama lolos;
+- **edit/hapus pembayaran** menyesuaikan saldo otomatis karena saldo selalu
+  diturunkan dari record yang tersimpan (ADR-009) — tanpa kolom saldo berjalan
+  yang bisa tertinggal.
+
+**Alternatif yang ditolak:** menyimpan `paidAmount` pada `DebtRecord` —
+menjadi sumber kebenaran kedua yang harus diperbarui atomik bersama
+pembayaran dan bisa tidak sinkron; juga membuat edit nominal berisiko
+membuat total pembayaran melebihi nominal.
+
+## ADR-015: Catatan terarsip tanpa pembayaran baru, catatan berbayar tanpa edit
+
+**Status:** diterapkan (M4)
+
+Dua aturan konsisten untuk melindungi riwayat:
+
+1. **Catatan terarsip tidak menerima pembayaran baru** (edit/hapus pembayaran
+   juga diblokir selama arsip). Arsip = sembunyikan dari kerja aktif;
+   pengguna bisa mengaktifkan kembali bila perlu. Riwayat pembayaran lama
+   tetap terlihat read-only, dan dampak saldo tetap utuh (ADR-010).
+2. **Catatan dengan pembayaran tidak bisa diedit** (`canEditDebt`).
+   Nominal awal adalah batas atas seluruh pembayaran — mengubahnya bisa
+   membuat Σ pembayaran melebihi nominal. Ditegakkan ganda: tombol edit
+   dinonaktifkan di UI, dan `updateDebt` melempar `StateError` di dalam
+   `writeTxn` (cek ikut berlaku terhadap pembayaran yang baru masuk).
+
+Arsip & hapus pembayaran sendiri tetap boleh — tidak ada penghapusan fisik
+catatan, dan hapus pembayaran selalu lewat konfirmasi.
